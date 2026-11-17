@@ -53,6 +53,10 @@ private:
   std::size_t raw_index;
 };
 
+using AnyNodeId = NodeId<>;
+
+#include "property_ir/node_id_declarations.inc"
+
 } // namespace property_ir
 
 #endif

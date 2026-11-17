@@ -24,6 +24,7 @@ set(PROPERTY_IR_SCHEMA "" CACHE FILEPATH
 set(PROPERTY_IR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(PROPERTY_IR_GENERATED_FILES
   "${PROPERTY_IR_GENERATED_DIR}/property_ir/types_declarations.inc"
+  "${PROPERTY_IR_GENERATED_DIR}/property_ir/node_id_declarations.inc"
   "${PROPERTY_IR_GENERATED_DIR}/property_ir/emitter_declarations.inc"
   "${PROPERTY_IR_GENERATED_DIR}/property_ir/emitter_definitions.inc")
 set(PROPERTY_IR_GENERATOR
