@@ -7,6 +7,8 @@
 
 namespace property_ir {
 
+#include "property_ir/types_declarations.inc"
+
 struct IntLiteral {
   const int value;
 

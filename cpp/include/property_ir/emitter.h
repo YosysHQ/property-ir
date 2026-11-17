@@ -26,8 +26,6 @@ using EmitterPtr = std::shared_ptr<const Emitter>;
 EmitterPtr identifier(std::string name);
 } // namespace detail
 
-enum class Type;
-
 template <Type T> class Identifier;
 
 template <Type T> class Expr {
