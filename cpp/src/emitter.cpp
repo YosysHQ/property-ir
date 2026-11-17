@@ -38,22 +38,22 @@ void emit_argument(SExprPrinter &printer, std::optional<int> value) {
 }
 
 void emit_argument(SExprPrinter &printer, IntLiteral value) {
-  emit_argument(printer, value.value);
+  emit_argument(printer, value.value());
 }
 
 void emit_argument(SExprPrinter &printer, RangeLiteral range) {
   printer.list([&] {
     printer.identifier("range");
-    emit_argument(printer, range.lower);
-    emit_argument(printer, range.upper);
+    emit_argument(printer, range.lower());
+    emit_argument(printer, range.upper());
   });
 }
 
 void emit_argument(SExprPrinter &printer, BoundedRangeLiteral range) {
   printer.list([&] {
     printer.identifier("bounded-range");
-    emit_argument(printer, range.lower);
-    emit_argument(printer, range.upper);
+    emit_argument(printer, range.lower());
+    emit_argument(printer, range.upper());
   });
 }
 
