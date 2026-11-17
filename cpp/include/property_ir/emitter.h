@@ -2,6 +2,7 @@
 #define YOSYS_PROPERTY_IR_EMITTER_H
 
 #include "property_ir/sexpr_printer.h"
+#include "property_ir/types.h"
 
 #include <initializer_list>
 #include <memory>
@@ -10,9 +11,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <stdexcept>
 #include <optional>
-#include <limits>
 
 namespace property_ir {
 
@@ -28,43 +27,6 @@ EmitterPtr identifier(std::string name);
 } // namespace detail
 
 enum class Type;
-
-struct IntLiteral {
-  const int value;
-
-  IntLiteral(int value) : value{value} {
-    if (value < 0)
-      throw std::invalid_argument("invalid range");
-  }
-};
-
-struct RangeLiteral {
-  const int lower;
-  const std::optional<int> upper;
-
-  RangeLiteral(int lower, std::optional<int> upper = std::nullopt) : lower{lower}, upper{upper} {
-
-    if (lower < 0 || upper.value_or(std::numeric_limits<int>::max()) < lower)
-      throw std::invalid_argument("invalid range");
-  }
-
-  bool single() const { return upper.has_value() && lower == upper; }
-  bool single(int test) const { return single() && lower == test; }
-  bool unbounded() const { return !upper.has_value(); }
-};
-
-struct BoundedRangeLiteral {
-  const int lower;
-  const int upper;
-
-  BoundedRangeLiteral(int lower, int upper) : lower{lower}, upper{upper} {
-    if (lower < 0 || upper < lower)
-      throw std::invalid_argument("invalid bounded range");
-  }
-
-  bool single() const { return lower == upper; }
-  bool single(int test) const { return single() && lower == test; }
-};
 
 template <Type T> class Identifier;
 
