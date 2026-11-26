@@ -32,6 +32,21 @@ public:
     return NodeId<type>{index};
   }
 
+  template <
+      typename V,
+      std::enable_if_t<
+          std::is_same_v<std::decay_t<V>, TypedNode<std::variant_alternative_t<
+                                              0, std::decay_t<V>>::type>>,
+          int> = 0>
+  NodeId<std::variant_alternative_t<0, std::decay_t<V>>::type>
+  add_node(V &&node) {
+    constexpr Type type = std::variant_alternative_t<0, std::decay_t<V>>::type;
+    std::size_t index = nodes.size();
+    nodes.emplace_back(std::in_place_type<TypedNode<type>>,
+                       std::forward<V>(node));
+    return NodeId<type>{index};
+  }
+
 private:
   StableVec<Node> nodes;
 };
