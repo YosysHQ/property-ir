@@ -9,6 +9,15 @@
 
 namespace property_ir {
 
+namespace node {
+
+struct Signal {
+  static constexpr Type type = Type::Bool;
+  std::string name;
+};
+
+} // namespace node
+
 #include "property_ir/node_declarations.inc"
 
 } // namespace property_ir
