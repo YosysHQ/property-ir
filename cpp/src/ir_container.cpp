@@ -11,4 +11,10 @@ AnyNodeId IrContainer::add_node(Node node) {
   return AnyNodeId{index};
 }
 
+Node &IrContainer::operator[](AnyNodeId id) { return nodes[id.index()]; }
+
+const Node &IrContainer::operator[](AnyNodeId id) const {
+  return nodes[id.index()];
+}
+
 } // namespace property_ir

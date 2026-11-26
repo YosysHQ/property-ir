@@ -49,6 +49,17 @@ public:
 
   AnyNodeId add_node(Node node);
 
+  Node &operator[](AnyNodeId id);
+  const Node &operator[](AnyNodeId id) const;
+
+  template <Type T> TypedNode<T> &operator[](NodeId<T> id) {
+    return std::get<TypedNode<T>>((*this)[AnyNodeId{id}]);
+  }
+
+  template <Type T> const TypedNode<T> &operator[](NodeId<T> id) const {
+    return std::get<TypedNode<T>>((*this)[AnyNodeId{id}]);
+  }
+
 private:
   StableVec<Node> nodes;
 };
