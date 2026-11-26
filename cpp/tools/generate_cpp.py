@@ -185,6 +185,13 @@ class CodeGenerator:
                 f"using {name}Node = std::variant<\n    {alternatives}>;\n"
             )
 
+        node_alternatives = ",\n    ".join(
+            ["Placeholder"] + [f"{name}Node" for name in self.expression_types]
+        )
+        self.node_header.append(
+            f"using Node = std::variant<\n    {node_alternatives}>;\n"
+        )
+
     def generate_primitives(self):
         for instance in self.schema["primitives"]:
             ir_name: str = instance["name"]
