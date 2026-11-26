@@ -166,14 +166,24 @@ class CodeGenerator:
         self.emitter_header.append("")
 
     def generate_nodes(self):
+        nodes_by_type = {name: [] for name in self.expression_types}
+        nodes_by_type["Bool"].append("node::Signal")
+
         self.node_header.append("namespace node {\n")
         for instance in self.schema["primitives"]:
             ir_name: str = instance["name"]
             name = PRIMITIVE_RENAMES.get(ir_name, ir_name.replace("-", "_"))
-            self.generate_node(
-                type_name(name), type_name(instance["result"]), instance["arguments"]
+            struct_name = type_name(name)
+            result_type = type_name(instance["result"])
+            self.generate_node(struct_name, result_type, instance["arguments"])
+            nodes_by_type[result_type].append(f"node::{struct_name}")
+        self.node_header.append("} // namespace node\n")
+
+        for name in self.expression_types:
+            alternatives = ",\n    ".join(nodes_by_type[name])
+            self.node_header.append(
+                f"using {name}Node = std::variant<\n    {alternatives}>;\n"
             )
-        self.node_header.append("} // namespace node")
 
     def generate_primitives(self):
         for instance in self.schema["primitives"]:

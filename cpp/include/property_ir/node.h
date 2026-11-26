@@ -5,6 +5,7 @@
 #include "property_ir/types.h"
 
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace property_ir {
