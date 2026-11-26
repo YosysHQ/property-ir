@@ -651,8 +651,7 @@ def compute_output_bits_omega(container: IrContainer):
 
 
 
-
-def topological_order_one_step(node_id: NodeId, container: IrContainer, encountered_nodes: set[NodeId]) -> deque[NodeId]:
+def topological_order_one_step(node_id: NodeId, container: IrContainer, encountered_nodes: set[NodeId], call_stack: set[NodeId]) -> deque[NodeId]:
     """Starting from node_id, compute the topological order of states
     that are reachable from it within 1 time step, including the node itself.
     This is the order in which the reachability-condition bool is computed along
@@ -667,19 +666,31 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
     current_id_repr: NodeId = container.merged_nodes.find(node_id)
     encountered_nodes.add(current_id_repr)
 
+    call_stack.add(current_id_repr)
+
     child_ids: list[NodeId] = current_node.get_child_ids()
 
     for child_id in child_ids:
-        child_repr = container.merged_nodes.find(child_id)
-        if child_repr not in encountered_nodes:
+        child_repr: NodeId = container.merged_nodes.find(child_id)
+        child_node: PropertyIrNode = container[child_repr]
+        # check  for forbidden cycle
+        if child_repr in call_stack and not isinstance(child_node, (Bool, AutAcc, AutConsume, AutTrue, AutFalse, OmegaTrue, OmegaFalse,
+                OmegaWeakConsume, OmegaStrongConsume, OmegaWeakConsumeAcc, OmegaStrongConsumeAcc)):
+            raise ValueError('Encountered cycle without progress in time at {current_node}')
+
+        elif child_repr not in encountered_nodes:
             encountered_nodes.add(child_repr)
-            child_node: PropertyIrNode = container[child_repr]
             if not isinstance(child_node, (Bool, AutAcc, AutConsume, AutTrue, AutFalse, OmegaTrue, OmegaFalse,
                 OmegaWeakConsume, OmegaStrongConsume, OmegaWeakConsumeAcc, OmegaStrongConsumeAcc)):
 
-                child_order: deque[NodeId] = topological_order_one_step(child_repr, container, encountered_nodes)
+                call_stack_copy: set[NodeId] = call_stack.copy()
+                child_order: deque[NodeId] = topological_order_one_step(child_repr, container, encountered_nodes, call_stack_copy)
                 child_order.reverse()
                 order.extendleft(child_order)
+            elif isinstance(child_node, AutAcc): # check for forbidden successor of aut-acc
+                acc_child_id: NodeId = child_node.child
+                acc_child: PropertyIrNode = container[acc_child_id]
+                assert isinstance(acc_child, AutFalse), 'Encountered aut-acc with child {acc_child} other than aut-false'
 
     order.appendleft(current_id_repr)
 
@@ -708,7 +719,7 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer):
 
     for from_node_id in from_nodes:
         # determine topological order of nodes reachable within 1 time step
-        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set()) #noqa
+        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set(), set()) #noqa
 
         # TODO
         # for each node in topological order

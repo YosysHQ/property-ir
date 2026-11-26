@@ -5,6 +5,7 @@ from pathlib import Path
 from ir.automata import topological_order_one_step
 from ir.base import IrContainer, NodeId
 from ir.parsing import parse_document, parse_raw_sexpr
+from pytest import raises
 
 logger = getLogger(__name__)
 
@@ -83,18 +84,18 @@ def test_topological_order_one_step():
     if visualize:
         container.show_graph(output_directory / 'topological_order.png')
 
-    order1: deque[NodeId] = topological_order_one_step(aut1, container, set())
-    order2: deque[NodeId] = topological_order_one_step(aut2, container, set())
-    order3: deque[NodeId] = topological_order_one_step(omega1, container, set())
+    order1: deque[NodeId] = topological_order_one_step(aut1, container, set(), set())
+    order2: deque[NodeId] = topological_order_one_step(aut2, container, set(), set())
+    order3: deque[NodeId] = topological_order_one_step(omega1, container, set(), set())
 
-    order4: deque[NodeId] = topological_order_one_step(start1, container, set())
-    order5: deque[NodeId] = topological_order_one_step(branch1, container, set())
-    order6: deque[NodeId] = topological_order_one_step(branch2, container, set())
+    order4: deque[NodeId] = topological_order_one_step(start1, container, set(), set())
+    order5: deque[NodeId] = topological_order_one_step(branch1, container, set(), set())
+    order6: deque[NodeId] = topological_order_one_step(branch2, container, set(), set())
 
-    order7: deque[NodeId] = topological_order_one_step(start2, container, set())
+    order7: deque[NodeId] = topological_order_one_step(start2, container, set(), set())
 
-    order8: deque[NodeId] = topological_order_one_step(start3, container, set())
-    order9: deque[NodeId] = topological_order_one_step(aut_cycle, container, set())
+    order8: deque[NodeId] = topological_order_one_step(start3, container, set(), set())
+    order9: deque[NodeId] = topological_order_one_step(aut_cycle, container, set(), set())
 
     assert container.merged_nodes.find(order1[0]) == container.merged_nodes.find(aut1)
     assert len(order1) == 1
@@ -130,3 +131,46 @@ def test_topological_order_one_step():
     logger.debug(order9)
     assert len(order9) == 5
     assert container.merged_nodes.find(order9[1]) == container.merged_nodes.find(or3)
+
+
+def test_topological_order_forbidden_cycle():
+
+    doc_str: str = """(document
+        (declare-input a)
+
+        (declare-rec (declare omega1
+            (omega-weak-read a
+                (omega-weak-read a omega1 (omega-false))
+                (omega-false)
+            )
+        ))
+    )"""
+
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc_str), container)
+    container.canonical_id_renaming()
+
+    omega1: NodeId = container.get_node_id_by_name('omega1')
+
+    with raises(ValueError, match='Encountered cycle without'):
+        topological_order_one_step(omega1, container, set(), set())
+
+
+
+def test_topological_order_forbidden_aut_acc_successor():
+
+    doc_str: str = """(document
+        (declare-input a)
+
+        (declare aut1 (aut-read a (aut-acc (aut-consume a (aut-true) (aut-false))) (aut-false) ))
+
+    )"""
+
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc_str), container)
+    container.canonical_id_renaming()
+
+    aut1: NodeId = container.get_node_id_by_name('aut1')
+
+    with raises(AssertionError, match='Encountered aut-acc with'):
+        topological_order_one_step(aut1, container, set(), set())
