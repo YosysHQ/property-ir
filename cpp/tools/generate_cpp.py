@@ -38,6 +38,7 @@ class CodeGenerator:
         self.emitter_header = generated_comment.copy()
         self.emitter_source = generated_comment.copy()
         self.cpp_types = {}
+        self.node_types = {}
         self.expression_types = []
         self.collected_options = {}
 
@@ -46,6 +47,7 @@ class CodeGenerator:
 
         self.generate_enums()
         self.generate_expression_types()
+        self.generate_nodes()
         self.generate_option_wrappers()
         self.generate_primitives()
         self.generate_statements()
@@ -58,10 +60,13 @@ class CodeGenerator:
                 case "expression":
                     self.expression_types.append(cpp_name)
                     self.cpp_types[name] = f"{cpp_name}Expr"
+                    self.node_types[name] = f"{cpp_name}NodeId"
                 case "literal":
                     self.cpp_types[name] = LITERAL_TYPES[name]
+                    self.node_types[name] = LITERAL_TYPES[name]
                 case "enum":
                     self.cpp_types[name] = cpp_name
+                    self.node_types[name] = cpp_name
                 case _:
                     raise ValueError(f"Unsupported type kind: {entry['kind']}")
 
@@ -160,6 +165,16 @@ class CodeGenerator:
                 )
         self.emitter_header.append("")
 
+    def generate_nodes(self):
+        self.node_header.append("namespace node {\n")
+        for instance in self.schema["primitives"]:
+            ir_name: str = instance["name"]
+            name = PRIMITIVE_RENAMES.get(ir_name, ir_name.replace("-", "_"))
+            self.generate_node(
+                type_name(name), type_name(instance["result"]), instance["arguments"]
+            )
+        self.node_header.append("} // namespace node")
+
     def generate_primitives(self):
         for instance in self.schema["primitives"]:
             ir_name: str = instance["name"]
@@ -188,6 +203,21 @@ class CodeGenerator:
                 cpp_type = f"{list_type}<{cpp_type}>"
             result.append(f"{cpp_type} {argument['name']}")
         return ", ".join(result)
+
+    def generate_node(
+        self,
+        struct_name: str,
+        result_type: str,
+        arguments: list[dict],
+    ) -> None:
+        self.node_header.append(f"struct {struct_name} {{")
+        self.node_header.append(f"  static constexpr Type type = Type::{result_type};")
+        for argument in arguments:
+            field_type = self.node_types[argument["type"]]
+            if argument["variadic"]:
+                field_type = f"std::vector<{field_type}>"
+            self.node_header.append(f"  {field_type} {argument['name']};")
+        self.node_header.append("};\n")
 
     def generate_primitive(
         self,
