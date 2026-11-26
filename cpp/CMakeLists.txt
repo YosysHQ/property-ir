@@ -70,6 +70,7 @@ add_custom_target(property_ir_codegen
 
 add_library(property_ir STATIC
   src/emitter.cpp
+  src/ir_container.cpp
   src/sexpr_parser.cpp
   src/sexpr_printer.cpp
 )
