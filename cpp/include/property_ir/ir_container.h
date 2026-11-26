@@ -5,6 +5,11 @@
 #include "property_ir/node_id.h"
 #include "property_ir/stable_vec.h"
 
+#include <cstddef>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
 namespace property_ir {
 
 class IrContainer {
@@ -14,6 +19,18 @@ public:
   IrContainer &operator=(const IrContainer &) = delete;
   IrContainer(IrContainer &&) noexcept = default;
   IrContainer &operator=(IrContainer &&) noexcept = default;
+
+  template <typename T,
+            std::enable_if_t<
+                std::is_constructible_v<TypedNode<std::decay_t<T>::type>, T &&>,
+                int> = 0>
+  NodeId<std::decay_t<T>::type> add_node(T &&node) {
+    constexpr Type type = std::decay_t<T>::type;
+    std::size_t index = nodes.size();
+    nodes.emplace_back(std::in_place_type<TypedNode<type>>,
+                       std::forward<T>(node));
+    return NodeId<type>{index};
+  }
 
 private:
   StableVec<Node> nodes;
