@@ -192,6 +192,13 @@ class CodeGenerator:
             f"using Node = std::variant<\n    {node_alternatives}>;\n"
         )
 
+        self.node_header.append("namespace detail {")
+        for name in self.expression_types:
+            self.node_header.append(
+                f"template <> struct TypedNode<Type::{name}> {{ using type = {name}Node; }};"
+            )
+        self.node_header.append("} // namespace detail")
+
     def generate_primitives(self):
         for instance in self.schema["primitives"]:
             ir_name: str = instance["name"]

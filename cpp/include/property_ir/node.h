@@ -24,7 +24,13 @@ struct Placeholder {
   std::optional<Type> expected_type = std::nullopt;
 };
 
+namespace detail {
+template <Type T> struct TypedNode;
+} // namespace detail
+
 #include "property_ir/node_declarations.inc"
+
+template <Type T> using TypedNode = typename detail::TypedNode<T>::type;
 
 } // namespace property_ir
 
