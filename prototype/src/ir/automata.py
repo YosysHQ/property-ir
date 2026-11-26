@@ -459,8 +459,8 @@ def topological_order_of_subcalls(node_id: NodeId, container: IrContainer, encou
 
     order: list[NodeId] = []
 
-    current_node = container[node_id]
-    current_id_repr: NodeId = current_node.node_id
+    current_node: PropertyIrNode = container[node_id]
+    current_id_repr: NodeId = container.merged_nodes.find(node_id)
     encountered_nodes.add(current_id_repr)
 
     child_ids: list[NodeId] = current_node.get_child_ids()
@@ -641,3 +641,75 @@ def compute_output_bits_omega(container: IrContainer):
 
     container.evaluation_results = evaluation_results
     return evaluation_results
+
+
+
+
+#-----------------------------------+
+# PREPARE FOR CIRCUIT CONSTRUCTION  |
+#-----------------------------------+
+
+
+
+
+def topological_order_one_step(node_id: NodeId, container: IrContainer, encountered_nodes: set[NodeId]) -> deque[NodeId]:
+    """Starting from node_id, compute the topological order of states
+    that are reachable from it within 1 time step, including the node itself.
+    This is the order in which the reachability-condition bool is computed along
+    the DAG-formed path between consume-states.
+    For this, perform a DFS and add a node to the order after its child nodes
+    have been added. If a sink-state or consume-state is encountered, do not
+    explore its children."""
+
+    order: deque[NodeId] = deque()
+
+    current_node: PropertyIrNode = container[node_id]
+    current_id_repr: NodeId = container.merged_nodes.find(node_id)
+    encountered_nodes.add(current_id_repr)
+
+    child_ids: list[NodeId] = current_node.get_child_ids()
+
+    for child_id in child_ids:
+        child_repr = container.merged_nodes.find(child_id)
+        if child_repr not in encountered_nodes:
+            encountered_nodes.add(child_repr)
+            child_node: PropertyIrNode = container[child_repr]
+            if not isinstance(child_node, (Bool, AutAcc, AutConsume, AutTrue, AutFalse, OmegaTrue, OmegaFalse,
+                OmegaWeakConsume, OmegaStrongConsume, OmegaWeakConsumeAcc, OmegaStrongConsumeAcc)):
+
+                child_order: deque[NodeId] = topological_order_one_step(child_repr, container, encountered_nodes)
+                child_order.reverse()
+                order.extendleft(child_order)
+
+    order.appendleft(current_id_repr)
+
+    return order
+
+
+
+def compute_reachability_data(node_id: NodeId, container: IrContainer):
+    """Starting from node_id as the initial state, compute for this initial
+    state and for each consume-state the bool to get to the next consume-state
+    or sink-state (aut/omega-true/false or aut-acc) reachable within 1 time step.
+    This information is needed for the circuit construction.
+    The input automaton must be an NFA/NBA.
+    The successor of aut-acc must be aut-false.
+    Like for all PIRA, there must not exist a cycle without consume-states."""
+
+    repr_id: NodeId = container.merged_nodes.find(node_id)
+
+    # from-nodes: initial state, consume-states
+    # to-nodes: consume-states, omega-true, aut-acc (depending on automaton type)
+
+    # from_node -> { one_step_reachable_node -> bool_condition_node }
+    reachability_data: dict[NodeId, dict[NodeId, NodeId]] = {} #noqa
+
+    from_nodes: set[NodeId] = {repr_id}
+
+    for from_node_id in from_nodes:
+        # determine topological order of nodes reachable within 1 time step
+        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set()) #noqa
+
+        # TODO
+        # for each node in topological order
+        # update successor nodes' reachability-condition bool
