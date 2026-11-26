@@ -47,6 +47,8 @@ public:
     return NodeId<type>{index};
   }
 
+  AnyNodeId add_node(Node node);
+
 private:
   StableVec<Node> nodes;
 };
