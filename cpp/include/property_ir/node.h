@@ -4,6 +4,7 @@
 #include "property_ir/node_id.h"
 #include "property_ir/types.h"
 
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -18,6 +19,10 @@ struct Signal {
 };
 
 } // namespace node
+
+struct Placeholder {
+  std::optional<Type> expected_type = std::nullopt;
+};
 
 #include "property_ir/node_declarations.inc"
 
