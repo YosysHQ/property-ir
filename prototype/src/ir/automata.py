@@ -2,6 +2,8 @@ from collections import deque
 from logging import getLogger
 from typing import Literal
 
+from ir.primitives.bool_primitives import And, Not, Or
+
 from .base import (
     EvaluationResult,
     IrContainer,
@@ -658,13 +660,19 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
     the DAG-formed path between consume-states.
     For this, perform a DFS and add a node to the order after its child nodes
     have been added. If a sink-state or consume-state is encountered, do not
-    explore its children."""
+    explore its children.
+    Checks if the successor of aut-acc is aut-false, and if cycles contain
+    consume-states. If these conditions are violated, an Error is raised."""
 
     order: deque[NodeId] = deque()
 
     current_node: PropertyIrNode = container[node_id]
     current_id_repr: NodeId = container.merged_nodes.find(node_id)
     encountered_nodes.add(current_id_repr)
+
+    assert isinstance(current_node, (AutConsume, AutRead, AutAcc, AutTrue, AutFalse, AutOr,
+        OmegaOr, OmegaTrue, OmegaFalse, OmegaWeakRead, OmegaStrongRead,
+        OmegaWeakConsume, OmegaStrongConsume, OmegaWeakConsumeAcc, OmegaStrongConsumeAcc))
 
     call_stack.add(current_id_repr)
 
@@ -674,7 +682,7 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
         child_repr: NodeId = container.merged_nodes.find(child_id)
         child_node: PropertyIrNode = container[child_repr]
         # check  for forbidden cycle
-        if child_repr in call_stack and not isinstance(child_node, (Bool, AutAcc, AutConsume, AutTrue, AutFalse, OmegaTrue, OmegaFalse,
+        if child_repr in call_stack and not isinstance(child_node, (Bool, AutConsume, AutTrue, AutFalse, OmegaTrue, OmegaFalse,
                 OmegaWeakConsume, OmegaStrongConsume, OmegaWeakConsumeAcc, OmegaStrongConsumeAcc)):
             raise ValueError('Encountered cycle without progress in time at {current_node}')
 
@@ -687,6 +695,7 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
                 child_order: deque[NodeId] = topological_order_one_step(child_repr, container, encountered_nodes, call_stack_copy)
                 child_order.reverse()
                 order.extendleft(child_order)
+
             elif isinstance(child_node, AutAcc): # check for forbidden successor of aut-acc
                 acc_child_id: NodeId = child_node.child
                 acc_child: PropertyIrNode = container[acc_child_id]
@@ -697,6 +706,91 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
     return order
 
 
+type ReachabilityCondition = NodeId | Literal['no_condition']
+NO_CONDITION: ReachabilityCondition = 'no_condition'
+
+
+def combine_bools(
+    container: IrContainer,
+    lhs_stored: ReachabilityCondition,
+    rhs_condition: NodeId | None,
+    rhs_stored: ReachabilityCondition | None,
+    polarity_true: bool = True) -> ReachabilityCondition:
+    """Combine reachability conditions of two nodes that are connected by an
+    edge. That reachability bool is the updated reachability bool of the target
+    node (must be set outside of this method).
+    - lhs_stored: computed reachability bool of the start node
+    (it is assumed that this is existent and does not change anymore)
+    - rhs_stored: computed reachability bool of the target node
+    (None means there is no bool computed yet)
+    - rhs_condition: bool condition in the target node
+    (None means there is no condition - this applies to or-nodes.)"""
+
+    # add negation to rhs_condition if used for second successor node
+    rhs_condition_with_polarity: NodeId | None = None
+    if rhs_condition is not None:
+        if polarity_true:
+            rhs_condition_with_polarity = rhs_condition
+        else:
+            new_node: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': [rhs_condition]})
+            rhs_condition_with_polarity = new_node.node_id
+
+    # if the target node was already reached by some other path without condition
+    # it stays without condition (because we take the disjunction across parallel paths)
+    if rhs_stored == NO_CONDITION:
+        assert rhs_condition is None
+        return NO_CONDITION
+
+    # if there is no condition to reach the output of the start node
+    # take only the condition inside the target node
+    # (even if there might be other paths to it with more conditions)
+    if lhs_stored == NO_CONDITION:
+        if rhs_condition_with_polarity is not None:
+            return rhs_condition_with_polarity
+        else:
+            return NO_CONDITION
+
+    # the lhs node has some stored condition
+    elif isinstance(lhs_stored, NodeId):
+
+        # conjunction of lhs_stored and rhs_condition
+        # if there is no rhs_condition, treat lhs_stored like the conjunction
+        if rhs_condition_with_polarity is not None:
+            lhs_stored_node: PropertyIrNode = container[lhs_stored]
+            if isinstance(lhs_stored_node, And):
+                # if there is already a conjunction, create a new and-node combining children and new condition
+                new_node: PropertyIrNode = container.add_node_by_kwargs(And, {'children': lhs_stored_node.children + [rhs_condition_with_polarity]})
+            else:
+                new_node: PropertyIrNode = container.add_node_by_kwargs(And, {'children': [lhs_stored, rhs_condition_with_polarity]})
+            conjunction = new_node.node_id
+        else:
+            conjunction = lhs_stored
+
+        if rhs_stored is None:
+
+            if rhs_condition_with_polarity is not None:
+                return conjunction
+            else:
+                return lhs_stored
+
+        # disjunction of rhs_stored and (conjunction of lhs_stored and rhs_condition)
+        elif isinstance(rhs_stored, NodeId):
+
+            rhs_stored_node: PropertyIrNode = container[rhs_stored]
+
+            # if there is already a disjunction, create a new or-node combining children and conjunction
+            if isinstance(rhs_stored_node, Or):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': rhs_stored_node.children + [conjunction]})
+            else:
+                new_node: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': [rhs_stored, conjunction]})
+
+    raise ValueError('Failed to combine reachability bools for input {lhs_stored} {rhs_condition} {rhs_stored} {false_output}')
+
+
+CONSUME_TYPES = (OmegaWeakConsume, OmegaWeakConsumeAcc, OmegaStrongConsume, OmegaStrongConsumeAcc, AutConsume)
+READ_TYPES = (OmegaWeakRead, OmegaStrongRead, AutRead)
+READ_CONSUME_TYPES = CONSUME_TYPES + READ_TYPES
+
 
 def compute_reachability_data(node_id: NodeId, container: IrContainer):
     """Starting from node_id as the initial state, compute for this initial
@@ -704,23 +798,123 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer):
     or sink-state (aut/omega-true/false or aut-acc) reachable within 1 time step.
     This information is needed for the circuit construction.
     The input automaton must be an NFA/NBA.
-    The successor of aut-acc must be aut-false.
-    Like for all PIRA, there must not exist a cycle without consume-states."""
+    The successor of aut-acc must be aut-false, and there must not exist a cycle
+    without consume-states."""
 
     repr_id: NodeId = container.merged_nodes.find(node_id)
+
+    #assert container.evaluation_results is not None
 
     # from-nodes: initial state, consume-states
     # to-nodes: consume-states, omega-true, aut-acc (depending on automaton type)
 
-    # from_node -> { one_step_reachable_node -> bool_condition_node }
-    reachability_data: dict[NodeId, dict[NodeId, NodeId]] = {} #noqa
+    # the bool condition of a consume-state needs
+    # be counted towards the path leading to it, but not the path leading from it
+    # (because the check is part of the previous time step)
 
-    from_nodes: set[NodeId] = {repr_id}
+    # NOTE at the moment condition (true) is handled exactly like all other bools
+    # special treatment to not add it to an existing condition?
 
-    for from_node_id in from_nodes:
+    # from_node -> { (one_step_reachable_node, first_or_second_successor_or_before_node) -> bool_condition_node }
+    reachability_data: dict[tuple[NodeId, bool | Literal['before']],
+        dict[tuple[NodeId, bool], ReachabilityCondition]] = {}
+
+    from_nodes_queue: deque[tuple[NodeId, bool | Literal['before']]] = deque([(repr_id, 'before')])
+
+    processed_from_nodes: set[tuple[NodeId, bool | Literal['before']]] = set()
+
+    # these sets of nodes are each treated in a uniform way later in the circuit construction
+    #false_nodes: set[NodeId] = set()
+    #true_nodes: set[NodeId] = set()
+    #acc_nodes: set[NodeId] = set()
+
+    while from_nodes_queue:
+
+        (from_node_id, polarity) = from_nodes_queue.popleft()
+        processed_from_nodes.add((from_node_id, polarity))
+
         # determine topological order of nodes reachable within 1 time step
-        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set(), set()) #noqa
+        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set(), set())
 
-        # TODO
+        # create dict for all reachability bools when starting from the current from-node
+        current_dict: dict[tuple[NodeId, bool], ReachabilityCondition] = {}
+        reachability_data[from_node_id, polarity] = current_dict
+
+        first_node: bool = True
         # for each node in topological order
-        # update successor nodes' reachability-condition bool
+        for reachable_id in order:
+            reachable_node: PropertyIrNode = container[node_id]
+
+            if isinstance(reachable_node, (AutOr, OmegaOr)):
+
+                if first_node:
+                    lhs_stored: ReachabilityCondition = NO_CONDITION
+                    # regardless of the contents of the first node, there is no condition at the beginning
+                else:
+                    lhs_stored: ReachabilityCondition = current_dict[(reachable_id, True)]
+                    # every node except for the first in the topological order
+                    # should already contain a reachability bool
+
+                for child_id in reachable_node.get_child_ids():
+
+                    child_node: PropertyIrNode = container[child_id]
+                    child_repr: NodeId = container.merged_nodes.find(child_id)
+
+                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((repr_id, True))
+                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((repr_id, False))
+
+                    if isinstance(child_node, READ_CONSUME_TYPES):
+                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
+                        current_dict[child_repr, False] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_second, False)
+
+                        # check whether child should be added to from_nodes_queue
+                        if isinstance(child_node, CONSUME_TYPES) and \
+                            (child_repr, True) not in processed_from_nodes and \
+                            (child_repr, True) not in from_nodes_queue:
+
+                            from_nodes_queue.append((child_repr, True))
+                            from_nodes_queue.append((child_repr, False))
+
+                    else:
+                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, None, rhs_stored_first, True)
+
+
+            elif isinstance(reachable_node, READ_CONSUME_TYPES):
+
+                if first_node:
+                    lhs_stored_first: ReachabilityCondition = NO_CONDITION
+                    lhs_stored_second: ReachabilityCondition = NO_CONDITION
+                else:
+                    lhs_stored_first: ReachabilityCondition = current_dict[reachable_id, True]
+                    lhs_stored_second: ReachabilityCondition = current_dict[reachable_id, False]
+
+                for child_id, child_polarity in [(reachable_node.child2, True), (reachable_node.child3, False)]:
+
+                    lhs_stored: ReachabilityCondition = lhs_stored_first if child_polarity else lhs_stored_second
+
+                    child_node: PropertyIrNode = container[child_id]
+                    child_repr: NodeId = container.merged_nodes.find(child_id)
+
+                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((repr_id, True))
+                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((repr_id, False))
+
+                    if isinstance(child_node, READ_CONSUME_TYPES):
+                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
+                        current_dict[child_repr, False] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_second, False)
+
+                        # check whether child should be added to from_nodes_queue
+                        if isinstance(child_node, CONSUME_TYPES) and \
+                            (child_repr, True) not in processed_from_nodes and \
+                            (child_repr, True) not in from_nodes_queue:
+
+                            from_nodes_queue.append((child_repr, True))
+                            from_nodes_queue.append((child_repr, False))
+
+                    else:
+                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, None, rhs_stored_first, True)
+
+
+            else:
+                raise ValueError('Encountered unexpected node {reachable_node} in topological order for {from_node}')
+
+            first_node = False

@@ -21,7 +21,7 @@ def test_topological_order_one_step():
         (declare aut2 (aut-read a (aut-true) (aut-false) ))
 
         (declare-rec (declare omega1
-            (omega-weak-consume-acc a
+            (omega-weak-consume-acc (true)
                 omega1
                 (omega-false)
             )
@@ -31,8 +31,8 @@ def test_topological_order_one_step():
             (declare start1 (omega-or path1 path2))
             (declare path1 (omega-weak-read a branch1 (omega-false)))
             (declare path2 (omega-weak-read b branch2 (omega-false)))
-            (declare branch1 (omega-weak-consume a start1 (omega-false)))
-            (declare branch2 (omega-weak-consume b start1 (omega-false)))
+            (declare branch1 (omega-weak-consume (true) start1 (omega-false)))
+            (declare branch2 (omega-weak-consume (true) start1 (omega-false)))
         )
 
 
@@ -60,7 +60,6 @@ def test_topological_order_one_step():
 
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc_str), container)
-    container.canonical_id_renaming()
 
     aut1: NodeId = container.get_node_id_by_name('aut1')
     aut2: NodeId = container.get_node_id_by_name('aut2')
@@ -148,7 +147,6 @@ def test_topological_order_forbidden_cycle():
 
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc_str), container)
-    container.canonical_id_renaming()
 
     omega1: NodeId = container.get_node_id_by_name('omega1')
 
@@ -156,19 +154,17 @@ def test_topological_order_forbidden_cycle():
         topological_order_one_step(omega1, container, set(), set())
 
 
-
 def test_topological_order_forbidden_aut_acc_successor():
 
     doc_str: str = """(document
         (declare-input a)
 
-        (declare aut1 (aut-read a (aut-acc (aut-consume a (aut-true) (aut-false))) (aut-false) ))
+        (declare aut1 (aut-read a (aut-acc (aut-consume (true) (aut-true) (aut-false))) (aut-false) ))
 
     )"""
 
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc_str), container)
-    container.canonical_id_renaming()
 
     aut1: NodeId = container.get_node_id_by_name('aut1')
 
