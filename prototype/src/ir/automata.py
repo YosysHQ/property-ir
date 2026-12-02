@@ -732,7 +732,7 @@ def combine_bools(
         if polarity_true:
             rhs_condition_with_polarity = rhs_condition
         else:
-            new_node: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': [rhs_condition]})
+            new_node: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': rhs_condition})
             rhs_condition_with_polarity = new_node.node_id
 
     # if the target node was already reached by some other path without condition
@@ -783,6 +783,7 @@ def combine_bools(
                 new_node: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': rhs_stored_node.children + [conjunction]})
             else:
                 new_node: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': [rhs_stored, conjunction]})
+            return new_node.node_id
 
     raise ValueError('Failed to combine reachability bools for input {lhs_stored} {rhs_condition} {rhs_stored} {false_output}')
 
@@ -791,8 +792,10 @@ CONSUME_TYPES = (OmegaWeakConsume, OmegaWeakConsumeAcc, OmegaStrongConsume, Omeg
 READ_TYPES = (OmegaWeakRead, OmegaStrongRead, AutRead)
 READ_CONSUME_TYPES = CONSUME_TYPES + READ_TYPES
 
+type ReachabilityData = dict[tuple[NodeId, bool | Literal['initial']], dict[tuple[NodeId, bool], ReachabilityCondition]]
 
-def compute_reachability_data(node_id: NodeId, container: IrContainer):
+
+def compute_reachability_data(node_id: NodeId, container: IrContainer) -> ReachabilityData:
     """Starting from node_id as the initial state, compute for this initial
     state and for each consume-state the bool to get to the next consume-state
     or sink-state (aut/omega-true/false or aut-acc) reachable within 1 time step.
@@ -816,12 +819,11 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer):
     # special treatment to not add it to an existing condition?
 
     # from_node -> { (one_step_reachable_node, first_or_second_successor_or_before_node) -> bool_condition_node }
-    reachability_data: dict[tuple[NodeId, bool | Literal['before']],
-        dict[tuple[NodeId, bool], ReachabilityCondition]] = {}
+    reachability_data: ReachabilityData = {}
 
-    from_nodes_queue: deque[tuple[NodeId, bool | Literal['before']]] = deque([(repr_id, 'before')])
+    from_nodes_queue: deque[tuple[NodeId, bool | Literal['initial']]] = deque([(repr_id, 'initial')])
 
-    processed_from_nodes: set[tuple[NodeId, bool | Literal['before']]] = set()
+    processed_from_nodes: set[tuple[NodeId, bool | Literal['initial']]] = set()
 
     # these sets of nodes are each treated in a uniform way later in the circuit construction
     #false_nodes: set[NodeId] = set()
@@ -918,3 +920,5 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer):
                 raise ValueError('Encountered unexpected node {reachable_node} in topological order for {from_node}')
 
             first_node = False
+
+    return reachability_data

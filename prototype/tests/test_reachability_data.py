@@ -2,8 +2,14 @@ from collections import deque
 from logging import getLogger
 from pathlib import Path
 
-from ir.automata import topological_order_one_step
-from ir.base import IrContainer, NodeId
+from ir.automata import (
+    ReachabilityCondition,
+    ReachabilityData,
+    combine_bools,
+    compute_reachability_data,
+    topological_order_one_step,
+)
+from ir.base import IrContainer, NodeId, RawSExpr
 from ir.parsing import parse_document, parse_raw_sexpr
 from pytest import raises
 
@@ -170,3 +176,115 @@ def test_topological_order_forbidden_aut_acc_successor():
 
     with raises(AssertionError, match='Encountered aut-acc with'):
         topological_order_one_step(aut1, container, set(), set())
+
+
+def test_combine_bools():
+
+    doc_str: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare a_and_b (and a b))
+        (declare a_or_b (or a b))
+
+    )"""
+
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc_str), container)
+
+    a: NodeId = container.get_node_id_by_name('a')
+    b: NodeId = container.get_node_id_by_name('b')
+    c: NodeId = container.get_node_id_by_name('c')
+    a_and_b: NodeId = container.get_node_id_by_name('a_and_b')
+    a_or_b: NodeId = container.get_node_id_by_name('a_or_b')
+
+    declared_nodes: dict[NodeId, str] = {
+        a: 'a',
+        b: 'b',
+        c: 'c',
+        a_and_b: 'a_and_b',
+        a_or_b: 'a_or_b'
+    }
+
+    condition1: ReachabilityCondition = combine_bools(container=container, lhs_stored=a, rhs_condition=b, rhs_stored=None)
+    assert isinstance(condition1, NodeId)
+    condition1_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition1, declared_nodes)
+    assert set(condition1_raw_sexpr[1][1]) == {'and', 'a', 'b'}
+
+    condition2: ReachabilityCondition = combine_bools(container=container, lhs_stored=a, rhs_condition=None, rhs_stored=b)
+    assert isinstance(condition2, NodeId)
+    condition2_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition2, declared_nodes)
+    assert set(condition2_raw_sexpr[1][1]) == {'or', 'a', 'b'}
+
+    condition3: ReachabilityCondition = combine_bools(container=container, lhs_stored=a, rhs_condition=c, rhs_stored=b)
+    assert isinstance(condition3, NodeId)
+    condition3_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition3, declared_nodes)
+    assert set(condition3_raw_sexpr[1][1]).issuperset({'or', 'b'})
+    assert set(condition3_raw_sexpr[2][1]) == ({'and', 'a', 'c'})
+
+    condition4: ReachabilityCondition = combine_bools(container=container, lhs_stored=a, rhs_condition=c, rhs_stored=a_or_b)
+    assert isinstance(condition4, NodeId)
+    condition4_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition4, declared_nodes)
+    assert set(condition4_raw_sexpr[1][1]).issuperset({'or', 'b', 'a'})
+    assert set(condition4_raw_sexpr[2][1]) == ({'and', 'a', 'c'})
+
+    condition5: ReachabilityCondition = combine_bools(container=container, lhs_stored=a_and_b, rhs_condition=c, rhs_stored=b)
+    assert isinstance(condition5, NodeId)
+    condition5_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition5, declared_nodes)
+    assert set(condition5_raw_sexpr[1][1]).issuperset({'or', 'b'})
+    assert set(condition5_raw_sexpr[2][1]) == ({'and', 'a', 'c', 'b'})
+
+    condition6: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=c, rhs_stored=None)
+    assert isinstance(condition6, NodeId)
+    condition6_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition6, declared_nodes)
+    assert condition6_raw_sexpr == 'c'
+
+    condition7: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=c, rhs_stored=None, polarity_true=False)
+    assert isinstance(condition7, NodeId)
+    condition7_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition7, declared_nodes)
+    assert set(condition7_raw_sexpr[1][1]) == {'not', 'c'}
+
+    condition8: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=c, rhs_stored=b)
+    assert isinstance(condition8, NodeId)
+    condition8_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition8, declared_nodes)
+    assert condition8_raw_sexpr == 'c' # if there is something in rhs_stored, that already subsumes rhs_condition
+    # so it is sufficient to return rhs_condition here
+
+    condition9: ReachabilityCondition = combine_bools(container=container, lhs_stored=a, rhs_condition=None, rhs_stored='no_condition')
+    assert condition9 == 'no_condition'
+
+    condition10: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=None, rhs_stored=a)
+    assert condition10 == 'no_condition'
+
+    condition11: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=None, rhs_stored='no_condition')
+    assert condition11 == 'no_condition'
+
+
+def test_reachability_bools1():
+
+    doc_str: str = """(document
+        (declare-input a)
+        (declare-input b)
+
+        (declare consume_state (aut-consume a (aut-true) (aut-false)) )
+        (declare aut1 (aut-read b consume_state (aut-false) ))
+
+    )"""
+
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc_str), container)
+
+    aut1: NodeId = container.get_node_id_by_name('aut1')
+    #consume_state: NodeId = container.get_node_id_by_name('consume_state')
+
+    reachability_data: ReachabilityData = compute_reachability_data(aut1, container)
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        container.show_graph(output_directory / 'reachability_bools.png')
+
+    logger.debug(reachability_data)
+
+    # TODO check contents of reachability_data
