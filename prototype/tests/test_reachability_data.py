@@ -5,6 +5,7 @@ from pathlib import Path
 from ir.automata import (
     ReachabilityCondition,
     ReachabilityData,
+    ReachabilityDict,
     combine_bools,
     compute_reachability_data,
     topological_order_one_step,
@@ -240,7 +241,7 @@ def test_combine_bools():
     condition6_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition6, declared_nodes)
     assert condition6_raw_sexpr == 'c'
 
-    condition7: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=c, rhs_stored=None, polarity_true=False)
+    condition7: ReachabilityCondition = combine_bools(container=container, lhs_stored='no_condition', rhs_condition=c, rhs_stored=None, polarity=False)
     assert isinstance(condition7, NodeId)
     condition7_raw_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(condition7, declared_nodes)
     assert set(condition7_raw_sexpr[1][1]) == {'not', 'c'}
@@ -267,18 +268,24 @@ def test_reachability_bools1():
         (declare-input a)
         (declare-input b)
 
-        (declare consume_state (aut-consume a (aut-true) (aut-false)) )
-        (declare aut1 (aut-read b consume_state (aut-false) ))
+        (declare true_sink (aut-true))
+        (declare false_sink (aut-false))
+        (declare consume_state (aut-consume a true_sink false_sink) )
+        (declare read_state (aut-read b consume_state false_sink ))
 
     )"""
 
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc_str), container)
 
-    aut1: NodeId = container.get_node_id_by_name('aut1')
-    #consume_state: NodeId = container.get_node_id_by_name('consume_state')
+    read_state: NodeId = container.get_node_id_by_name('read_state')
+    consume_state: NodeId = container.get_node_id_by_name('consume_state')
+    true_sink: NodeId = container.get_node_id_by_name('true_sink')
+    false_sink: NodeId = container.get_node_id_by_name('false_sink')
+    signal_a: NodeId = container.get_node_id_by_name('a')
+    signal_b: NodeId = container.get_node_id_by_name('b')
 
-    reachability_data: ReachabilityData = compute_reachability_data(aut1, container)
+    reachability_data: ReachabilityData = compute_reachability_data(read_state, container)
 
     visualize = False
     output_directory: Path = Path('./output')
@@ -287,4 +294,42 @@ def test_reachability_bools1():
 
     logger.debug(reachability_data)
 
-    # TODO check contents of reachability_data
+    declared_nodes: dict[NodeId, str] = {
+        signal_a: 'a',
+        signal_b: 'b'
+    }
+
+    reach_dict1: ReachabilityDict = reachability_data[(read_state, 'initial')]
+    assert len(reach_dict1) == 5
+
+    cond1: ReachabilityCondition = reach_dict1[(read_state, True)]
+    cond2: ReachabilityCondition = reach_dict1[(read_state, False)]
+    cond3: ReachabilityCondition = reach_dict1[(consume_state, True)]
+    cond4: ReachabilityCondition = reach_dict1[(consume_state, False)]
+    cond5: ReachabilityCondition = reach_dict1[(false_sink, True)]
+
+    assert isinstance(cond1, NodeId)
+    assert isinstance(cond2, NodeId)
+    assert isinstance(cond3, NodeId)
+    assert isinstance(cond4, NodeId)
+    assert isinstance(cond5, NodeId)
+
+    cond1_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond1, declared_nodes)
+    cond2_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond2, declared_nodes)
+    cond3_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond3, declared_nodes)
+    cond4_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond4, declared_nodes)
+    cond5_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond5, declared_nodes)
+
+    assert cond1_sexpr == 'b'
+    assert cond2_sexpr[1][1] == ['not', 'b']
+    assert set(cond3_sexpr[1][1]) == {'and', 'a', 'b'}
+    assert set(cond4_sexpr[1][1]).issuperset({'and', 'b'})
+    assert cond4_sexpr[2][1] == ['not', 'a']
+    assert cond5_sexpr[1][1] == ['not', 'b']
+
+    reach_dict2: ReachabilityDict = reachability_data[(consume_state, True)]
+    assert len(reach_dict2) == 1
+    assert reach_dict2[true_sink, True] == 'no_condition'
+    reach_dict3: ReachabilityDict = reachability_data[(consume_state, False)]
+    assert len(reach_dict3) == 1
+    assert reach_dict3[false_sink, True] == 'no_condition'

@@ -652,10 +652,22 @@ def compute_output_bits_omega(container: IrContainer):
 #-----------------------------------+
 
 
+CONSUME_TYPES = (OmegaWeakConsume, OmegaWeakConsumeAcc, OmegaStrongConsume, OmegaStrongConsumeAcc, AutConsume)
+READ_TYPES = (OmegaWeakRead, OmegaStrongRead, AutRead)
+READ_CONSUME_TYPES = CONSUME_TYPES + READ_TYPES
 
-def topological_order_one_step(node_id: NodeId, container: IrContainer, encountered_nodes: set[NodeId], call_stack: set[NodeId]) -> deque[NodeId]:
+
+def topological_order_one_step(
+    node_id: NodeId,
+    container: IrContainer,
+    encountered_nodes: set[NodeId],
+    call_stack: set[NodeId],
+    only_child: bool | None = None) -> deque[NodeId]:
     """Starting from node_id, compute the topological order of states
     that are reachable from it within 1 time step, including the node itself.
+    If only_child is set and the node_id belongs to a read/consume-node, only
+    the descendents in the direction of the first (True) resp. second (False)
+    successor of that node are explored.
     This is the order in which the reachability-condition bool is computed along
     the DAG-formed path between consume-states.
     For this, perform a DFS and add a node to the order after its child nodes
@@ -677,6 +689,11 @@ def topological_order_one_step(node_id: NodeId, container: IrContainer, encounte
     call_stack.add(current_id_repr)
 
     child_ids: list[NodeId] = current_node.get_child_ids()
+
+    if only_child == True and isinstance(current_node, READ_CONSUME_TYPES):
+        child_ids = [current_node.child2]
+    elif only_child == False and isinstance(current_node, READ_CONSUME_TYPES):
+        child_ids = [current_node.child3]
 
     for child_id in child_ids:
         child_repr: NodeId = container.merged_nodes.find(child_id)
@@ -715,7 +732,7 @@ def combine_bools(
     lhs_stored: ReachabilityCondition,
     rhs_condition: NodeId | None,
     rhs_stored: ReachabilityCondition | None,
-    polarity_true: bool = True) -> ReachabilityCondition:
+    polarity: bool = True) -> ReachabilityCondition:
     """Combine reachability conditions of two nodes that are connected by an
     edge. That reachability bool is the updated reachability bool of the target
     node (must be set outside of this method).
@@ -726,10 +743,12 @@ def combine_bools(
     - rhs_condition: bool condition in the target node
     (None means there is no condition - this applies to or-nodes.)"""
 
+    logger.debug('combine_bools: %s %s %s %s', lhs_stored, rhs_condition, rhs_stored, polarity)
+
     # add negation to rhs_condition if used for second successor node
     rhs_condition_with_polarity: NodeId | None = None
     if rhs_condition is not None:
-        if polarity_true:
+        if polarity:
             rhs_condition_with_polarity = rhs_condition
         else:
             new_node: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': rhs_condition})
@@ -788,11 +807,10 @@ def combine_bools(
     raise ValueError('Failed to combine reachability bools for input {lhs_stored} {rhs_condition} {rhs_stored} {false_output}')
 
 
-CONSUME_TYPES = (OmegaWeakConsume, OmegaWeakConsumeAcc, OmegaStrongConsume, OmegaStrongConsumeAcc, AutConsume)
-READ_TYPES = (OmegaWeakRead, OmegaStrongRead, AutRead)
-READ_CONSUME_TYPES = CONSUME_TYPES + READ_TYPES
 
-type ReachabilityData = dict[tuple[NodeId, bool | Literal['initial']], dict[tuple[NodeId, bool], ReachabilityCondition]]
+type ReachabilityStart = tuple[NodeId, bool | Literal['initial']]
+type ReachabilityDict = dict[tuple[NodeId, bool], ReachabilityCondition]
+type ReachabilityData = dict[ReachabilityStart, ReachabilityDict]
 
 
 def compute_reachability_data(node_id: NodeId, container: IrContainer) -> ReachabilityData:
@@ -821,9 +839,9 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
     # from_node -> { (one_step_reachable_node, first_or_second_successor_or_before_node) -> bool_condition_node }
     reachability_data: ReachabilityData = {}
 
-    from_nodes_queue: deque[tuple[NodeId, bool | Literal['initial']]] = deque([(repr_id, 'initial')])
+    from_nodes_queue: deque[ReachabilityStart] = deque([(repr_id, 'initial')])
 
-    processed_from_nodes: set[tuple[NodeId, bool | Literal['initial']]] = set()
+    processed_from_nodes: set[ReachabilityStart] = set()
 
     # these sets of nodes are each treated in a uniform way later in the circuit construction
     #false_nodes: set[NodeId] = set()
@@ -832,20 +850,24 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
 
     while from_nodes_queue:
 
+        logger.debug('from_nodes_queue: %s', from_nodes_queue)
+
         (from_node_id, polarity) = from_nodes_queue.popleft()
         processed_from_nodes.add((from_node_id, polarity))
 
         # determine topological order of nodes reachable within 1 time step
-        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set(), set())
+        order: deque[NodeId] = topological_order_one_step(from_node_id, container, set(), set(), only_child=polarity if type(polarity) is bool else None)
+        logger.debug('order: %s', order)
 
         # create dict for all reachability bools when starting from the current from-node
-        current_dict: dict[tuple[NodeId, bool], ReachabilityCondition] = {}
+        current_dict: ReachabilityDict = {}
         reachability_data[from_node_id, polarity] = current_dict
 
         first_node: bool = True
         # for each node in topological order
         for reachable_id in order:
-            reachable_node: PropertyIrNode = container[node_id]
+            reachable_node: PropertyIrNode = container[reachable_id]
+            logger.debug('reachable_node: %s', reachable_node)
 
             if isinstance(reachable_node, (AutOr, OmegaOr)):
 
@@ -862,8 +884,8 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
                     child_node: PropertyIrNode = container[child_id]
                     child_repr: NodeId = container.merged_nodes.find(child_id)
 
-                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((repr_id, True))
-                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((repr_id, False))
+                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((child_repr, True))
+                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((child_repr, False))
 
                     if isinstance(child_node, READ_CONSUME_TYPES):
                         current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
@@ -884,21 +906,33 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
             elif isinstance(reachable_node, READ_CONSUME_TYPES):
 
                 if first_node:
-                    lhs_stored_first: ReachabilityCondition = NO_CONDITION
-                    lhs_stored_second: ReachabilityCondition = NO_CONDITION
+                    if polarity in [True, False]:
+                        lhs_stored_first: ReachabilityCondition = NO_CONDITION
+                        lhs_stored_second: ReachabilityCondition = NO_CONDITION
+                    else: # initial node
+                        lhs_stored_first: ReachabilityCondition = combine_bools(container, 'no_condition', reachable_node.child1, None, polarity=True)
+                        current_dict[reachable_id, True] = lhs_stored_first
+                        lhs_stored_second: ReachabilityCondition = combine_bools(container, 'no_condition', reachable_node.child1, None, polarity=False)
+                        current_dict[reachable_id, False] = lhs_stored_second
+
                 else:
                     lhs_stored_first: ReachabilityCondition = current_dict[reachable_id, True]
                     lhs_stored_second: ReachabilityCondition = current_dict[reachable_id, False]
 
                 for child_id, child_polarity in [(reachable_node.child2, True), (reachable_node.child3, False)]:
 
+                    if polarity != 'initial' and first_node and child_polarity != polarity:
+                        continue
+
                     lhs_stored: ReachabilityCondition = lhs_stored_first if child_polarity else lhs_stored_second
+
+                    logger.debug('lhs_stored: %s', lhs_stored)
 
                     child_node: PropertyIrNode = container[child_id]
                     child_repr: NodeId = container.merged_nodes.find(child_id)
 
-                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((repr_id, True))
-                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((repr_id, False))
+                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((child_repr, True))
+                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((child_repr, False))
 
                     if isinstance(child_node, READ_CONSUME_TYPES):
                         current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
