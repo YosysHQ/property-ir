@@ -2,6 +2,7 @@ from collections import deque
 from logging import getLogger
 from pathlib import Path
 
+from hypothesis import Verbosity, given, settings
 from ir.automata import (
     ReachabilityCondition,
     ReachabilityData,
@@ -10,9 +11,38 @@ from ir.automata import (
     compute_reachability_data,
     topological_order_one_step,
 )
-from ir.base import IrContainer, NodeId, RawSExpr
+from ir.base import (
+    ClockedProperty,
+    ClockedSequence,
+    FiniteAutomaton,
+    IrContainer,
+    NodeId,
+    OmegaAutomaton,
+    Property,
+    RawSExpr,
+    Sequence,
+)
 from ir.parsing import parse_document, parse_raw_sexpr
+from ir.primitives.automata_primitives import (
+    AutAcc,
+    AutAnd,
+    AutCallEx,
+    AutCallFirst,
+    AutRead,
+    AutRefuted,
+    AutRepeat,
+    AutRepeatUpTo,
+    OmegaAcceptOn,
+    OmegaAnd,
+    OmegaCallAll,
+    OmegaCallExStrong,
+    OmegaCallExWeak,
+    OmegaRejectOn,
+    OmegaWeakRead,
+)
 from pytest import raises
+
+from tests.strategies import random_ir
 
 logger = getLogger(__name__)
 
@@ -262,7 +292,7 @@ def test_combine_bools():
     assert condition11 == 'no_condition'
 
 
-def test_reachability_bools1():
+def test_reachability_bools_simple():
 
     doc_str: str = """(document
         (declare-input a)
@@ -299,6 +329,8 @@ def test_reachability_bools1():
         signal_b: 'b'
     }
 
+    assert len(reachability_data) == 3
+
     reach_dict1: ReachabilityDict = reachability_data[(read_state, 'initial')]
     assert len(reach_dict1) == 5
 
@@ -333,3 +365,234 @@ def test_reachability_bools1():
     reach_dict3: ReachabilityDict = reachability_data[(consume_state, False)]
     assert len(reach_dict3) == 1
     assert reach_dict3[false_sink, True] == 'no_condition'
+
+
+def test_reachability_bools_or():
+
+    doc_str: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare true_sink (aut-true))
+        (declare false_sink (aut-false))
+        (declare consume_state (aut-consume c true_sink false_sink) )
+        (declare read_state_1 (aut-read a consume_state false_sink ))
+        (declare read_state_2 (aut-read b consume_state false_sink ))
+        (declare or_state (aut-or read_state_1 read_state_2))
+
+    )"""
+
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc_str), container)
+
+    or_state: NodeId = container.get_node_id_by_name('or_state')
+    consume_state: NodeId = container.get_node_id_by_name('consume_state')
+    true_sink: NodeId = container.get_node_id_by_name('true_sink')
+    false_sink: NodeId = container.get_node_id_by_name('false_sink')
+    signal_a: NodeId = container.get_node_id_by_name('a')
+    signal_b: NodeId = container.get_node_id_by_name('b')
+    signal_c: NodeId = container.get_node_id_by_name('c')
+
+    reachability_data: ReachabilityData = compute_reachability_data(or_state, container)
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        container.show_graph(output_directory / 'reachability_bools.png')
+
+    logger.debug(reachability_data)
+
+    declared_nodes: dict[NodeId, str] = {
+        signal_a: 'a',
+        signal_b: 'b',
+        signal_c: 'c',
+    }
+
+    assert len(reachability_data) == 3
+
+    reach_dict1: ReachabilityDict = reachability_data[(or_state, 'initial')]
+    assert len(reach_dict1) == 7
+
+    cond1: ReachabilityCondition = reach_dict1[(false_sink, True)]
+    cond2: ReachabilityCondition = reach_dict1[(consume_state, True)]
+    cond3: ReachabilityCondition = reach_dict1[(consume_state, False)]
+
+    assert isinstance(cond1, NodeId)
+    assert isinstance(cond2, NodeId)
+    assert isinstance(cond3, NodeId)
+
+    cond1_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond1, declared_nodes)
+    cond2_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond2, declared_nodes)
+    cond3_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond3, declared_nodes)
+
+    assert set(cond1_sexpr[1][1]).issuperset({'or'})
+    assert {tuple(cond1_sexpr[2][1]), tuple(cond1_sexpr[3][1])} == {('not', 'a'), ('not', 'b')}
+
+    assert set(cond2_sexpr[1][1]).issuperset({'or'})
+    assert {frozenset(cond2_sexpr[2][1]), frozenset(cond2_sexpr[3][1])} == {frozenset(['and', 'a', 'c']), frozenset(['and', 'b', 'c'])}
+
+    assert set(cond3_sexpr[1][1]).issuperset({'or'})
+    assert set(cond3_sexpr[2][1]).issuperset({'and', 'a'}) or set(cond2_sexpr[2][1]).issuperset({'and', 'b'})
+    assert set(cond3_sexpr[3][1]).issuperset({'and', 'a'}) or set(cond2_sexpr[3][1]).issuperset({'and', 'b'})
+    assert cond3_sexpr[4][1] == ['not', 'c']
+    assert cond3_sexpr[5][1] == ['not', 'c']
+
+    reach_dict2: ReachabilityDict = reachability_data[(consume_state, True)]
+    assert len(reach_dict2) == 1
+    reach_dict3: ReachabilityDict = reachability_data[(consume_state, False)]
+    assert len(reach_dict3) == 1
+
+    cond4: ReachabilityCondition = reach_dict2[(true_sink, True)]
+    assert cond4 == 'no_condition'
+    cond5: ReachabilityCondition = reach_dict3[(false_sink, True)]
+    assert cond5 == 'no_condition'
+
+
+def test_reachability_bools_cycle():
+
+    doc_str_aut: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare-rec
+            (declare false_sink (aut-false))
+            (declare read_a (aut-read a read_b false_sink ))
+            (declare read_b (aut-read b or_state false_sink ))
+            (declare or_state (aut-or consume_true read_c))
+            (declare consume_true (aut-consume (true) read_b false_sink) )
+            (declare read_c (aut-read c acc_state false_sink ))
+            (declare acc_state (aut-acc false_sink))
+        )
+
+    )"""
+
+    doc_str_omega: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare-rec
+            (declare false_sink (omega-false))
+            (declare read_a (omega-weak-read a read_b false_sink ))
+            (declare read_b (omega-weak-read b or_state false_sink ))
+            (declare or_state (omega-or consume_true read_c))
+            (declare consume_true (omega-weak-consume (true) read_b false_sink) )
+            (declare read_c (omega-weak-read c acc_state false_sink ))
+            (declare acc_state (omega-true))
+        )
+
+    )"""
+
+    for doc_str in [doc_str_aut, doc_str_omega]:
+
+        container: IrContainer = IrContainer()
+        parse_document(parse_raw_sexpr(doc_str_omega), container)
+
+        read_a: NodeId = container.get_node_id_by_name('read_a')
+        consume_true: NodeId = container.get_node_id_by_name('consume_true')
+        acc_state: NodeId = container.get_node_id_by_name('acc_state')
+        false_sink: NodeId = container.get_node_id_by_name('false_sink')
+        signal_a: NodeId = container.get_node_id_by_name('a')
+        signal_b: NodeId = container.get_node_id_by_name('b')
+        signal_c: NodeId = container.get_node_id_by_name('c')
+
+        reachability_data: ReachabilityData = compute_reachability_data(read_a, container)
+
+        visualize = False
+        output_directory: Path = Path('./output')
+        if visualize:
+            container.show_graph(output_directory / 'reachability_bools.png')
+
+        logger.debug(reachability_data)
+
+        declared_nodes: dict[NodeId, str] = {
+            signal_a: 'a',
+            signal_b: 'b',
+            signal_c: 'c',
+        }
+
+        assert len(reachability_data) == 3
+
+        reach_dict1: ReachabilityDict = reachability_data[(read_a, 'initial')]
+        assert len(reach_dict1) == 11
+
+        cond1: ReachabilityCondition = reach_dict1[consume_true, True]
+        cond2: ReachabilityCondition = reach_dict1[consume_true, False]
+        cond3: ReachabilityCondition = reach_dict1[acc_state, True]
+
+        cond7: ReachabilityCondition = reach_dict1[false_sink, True]
+
+        assert isinstance(cond1, NodeId)
+        assert isinstance(cond2, NodeId)
+        assert isinstance(cond3, NodeId)
+
+        assert isinstance(cond7, NodeId)
+
+        cond1_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond1, declared_nodes)
+        cond2_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond2, declared_nodes)
+        cond3_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond3, declared_nodes)
+        cond7_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond7, declared_nodes)
+
+        assert set(cond1_sexpr[1][1]).issuperset({'and', 'a', 'b'})
+        assert cond1_sexpr[2][1] == ['constant', 'true']
+
+        assert set(cond2_sexpr[1][1]).issuperset({'and', 'a', 'b'})
+        assert cond2_sexpr[2][1][0] == 'not'
+        assert cond2_sexpr[3][1] == ['constant', 'true']
+
+        assert set(cond3_sexpr[1][1]) == {'and', 'a', 'b', 'c'}
+
+        assert cond7_sexpr[1][1][0] == 'or'
+        assert len(cond7_sexpr[1][1]) == 4
+
+        reach_dict2: ReachabilityDict = reachability_data[(consume_true, True)]
+        assert len(reach_dict2) == 9
+
+        reach_dict3: ReachabilityDict = reachability_data[(consume_true, False)]
+        assert len(reach_dict3) == 1
+        assert reach_dict3[false_sink, True] == 'no_condition'
+
+        cond4: ReachabilityCondition = reach_dict2[consume_true, True]
+        cond5: ReachabilityCondition = reach_dict2[consume_true, False]
+        cond6: ReachabilityCondition = reach_dict2[acc_state, True]
+
+        assert isinstance(cond4, NodeId)
+        assert isinstance(cond5, NodeId)
+        assert isinstance(cond6, NodeId)
+
+        cond4_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond4, declared_nodes)
+        cond5_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond5, declared_nodes)
+        cond6_sexpr: RawSExpr = container.generate_raw_sexpr_unnamed_root(cond6, declared_nodes)
+
+        assert set(cond4_sexpr[1][1]).issuperset({'and', 'b'})
+        assert cond4_sexpr[2][1] == ['constant', 'true']
+
+        assert set(cond5_sexpr[1][1]).issuperset({'and', 'b'})
+        assert cond5_sexpr[2][1][0] == 'not'
+        assert cond5_sexpr[3][1] == ['constant', 'true']
+
+        assert set(cond6_sexpr[1][1]) == {'and', 'b', 'c'}
+
+
+forbidden_aut_primitives = (AutAnd, AutCallEx, AutCallFirst, AutRefuted, AutRepeat, AutRepeatUpTo, AutAcc)
+forbidden_omega_primitives = (OmegaAnd, OmegaAcceptOn, OmegaRejectOn, OmegaCallAll, OmegaCallExStrong, OmegaCallExWeak)
+
+@settings(verbosity=Verbosity.verbose, max_examples=50, deadline=500)
+@given(random_ir(final_node_type=OmegaWeakRead,
+    primitive_filter=lambda node_type: not issubclass(node_type, forbidden_omega_primitives + (FiniteAutomaton, ClockedProperty, ClockedSequence, Property, Sequence))))
+def test_reachability_bools_random_no_error_omega(doc):
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc), container)
+    reachability_data: ReachabilityData = compute_reachability_data(container.directives[0].node_id, container)
+    assert len(reachability_data) >= 1
+
+@settings(verbosity=Verbosity.verbose, max_examples=50, deadline=500)
+@given(random_ir(final_node_type=AutRead,
+    primitive_filter=lambda node_type: not issubclass(node_type, forbidden_aut_primitives + (OmegaAutomaton, ClockedProperty, ClockedSequence, Property, Sequence))))
+def test_reachability_bools_random_no_error_finite(doc):
+    container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(doc), container)
+    reachability_data: ReachabilityData = compute_reachability_data(container.directives[0].node_id, container)
+    assert len(reachability_data) >= 1
