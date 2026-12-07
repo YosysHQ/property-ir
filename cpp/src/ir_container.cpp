@@ -11,12 +11,28 @@ AnyNodeId IrContainer::add_node(Node node) {
   return AnyNodeId{index};
 }
 
+AnyNodeId IrContainer::canonical_id(AnyNodeId id) const {
+  AnyNodeId root = id;
+  while (const auto *forward = std::get_if<Forward>(&nodes[root.index()])) {
+    root = forward->target;
+  }
+
+  AnyNodeId current = id;
+  while (const auto *forward = std::get_if<Forward>(&nodes[current.index()])) {
+    AnyNodeId next = forward->target;
+    forward->target = root;
+    current = next;
+  }
+
+  return root;
+}
+
 Node &IrContainer::operator[](AnyNodeId id) {
-  return std::get<Node>(nodes[id.index()]);
+  return std::get<Node>(nodes[canonical_id(id).index()]);
 }
 
 const Node &IrContainer::operator[](AnyNodeId id) const {
-  return std::get<Node>(nodes[id.index()]);
+  return std::get<Node>(nodes[canonical_id(id).index()]);
 }
 
 } // namespace property_ir

@@ -51,6 +51,12 @@ public:
 
   AnyNodeId add_node(Node node);
 
+  AnyNodeId canonical_id(AnyNodeId id) const;
+
+  template <Type T> NodeId<T> canonical_id(NodeId<T> id) const {
+    return NodeId<T>{canonical_id(AnyNodeId{id}).index()};
+  }
+
   Node &operator[](AnyNodeId id);
   const Node &operator[](AnyNodeId id) const;
 
