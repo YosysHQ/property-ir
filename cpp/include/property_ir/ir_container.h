@@ -6,6 +6,7 @@
 #include "property_ir/stable_vec.h"
 
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -50,6 +51,12 @@ public:
   }
 
   AnyNodeId add_node(Node node);
+
+  AnyNodeId add_placeholder(std::optional<Type> expected_type = std::nullopt);
+
+  template <Type T> NodeId<T> add_placeholder() {
+    return NodeId<T>{add_placeholder(T).index()};
+  }
 
   AnyNodeId canonical_id(AnyNodeId id) const;
 

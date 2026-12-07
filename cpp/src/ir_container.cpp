@@ -11,6 +11,10 @@ AnyNodeId IrContainer::add_node(Node node) {
   return AnyNodeId{index};
 }
 
+AnyNodeId IrContainer::add_placeholder(std::optional<Type> expected_type) {
+  return add_node(Placeholder{expected_type});
+}
+
 AnyNodeId IrContainer::canonical_id(AnyNodeId id) const {
   AnyNodeId root = id;
   while (const auto *forward = std::get_if<Forward>(&nodes[root.index()])) {
