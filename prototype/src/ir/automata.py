@@ -812,8 +812,61 @@ type ReachabilityStart = tuple[NodeId, bool | Literal['initial']]
 type ReachabilityDict = dict[tuple[NodeId, bool], ReachabilityCondition]
 type ReachabilityData = dict[ReachabilityStart, ReachabilityDict]
 
+@dataclass
+class ExtendedReachabilityData:
+    reachability_data: ReachabilityData
+    true_nodes: set[ReachabilityStart]
+    false_nodes: set[ReachabilityStart]
+    acc_nodes: set[ReachabilityStart]
+    processed_from_nodes: set[ReachabilityStart]
 
-def compute_reachability_data(node_id: NodeId, container: IrContainer) -> ReachabilityData:
+
+def add_condition_to_child(container: IrContainer,
+    current_dict: ReachabilityDict,
+    child_id: NodeId,
+    lhs_stored: ReachabilityCondition,
+    processed_from_nodes: set[ReachabilityStart],
+    from_nodes_queue: deque[ReachabilityStart],
+    false_nodes: set[ReachabilityStart],
+    true_nodes: set[ReachabilityStart],
+    acc_nodes: set[ReachabilityStart]):
+    """Add a ReachabilityCondition to a given child node into the given
+    ReachabilityDict. If the child should be a ReachabiltyStart itself and has
+    not been processed yet, it is added to the from_nodes_queue."""
+
+    child_node: PropertyIrNode = container[child_id]
+    child_repr: NodeId = container.merged_nodes.find(child_id)
+
+    rhs_stored_first: ReachabilityCondition | None = current_dict.get((child_repr, True))
+    rhs_stored_second: ReachabilityCondition | None = current_dict.get((child_repr, False))
+
+    if isinstance(child_node, READ_CONSUME_TYPES):
+        current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
+        current_dict[child_repr, False] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_second, False)
+
+        # check whether child should be added to from_nodes_queue
+        if isinstance(child_node, CONSUME_TYPES) and \
+            (child_repr, True) not in processed_from_nodes and \
+            (child_repr, True) not in from_nodes_queue:
+
+            from_nodes_queue.append((child_repr, True))
+            from_nodes_queue.append((child_repr, False))
+
+    else:
+        current_dict[child_repr, True] = combine_bools(container, lhs_stored, None, rhs_stored_first, True)
+
+        if isinstance(child_node, (AutTrue, OmegaTrue)):
+            true_nodes.add((child_repr, True))
+        elif isinstance(child_node, (AutFalse, OmegaFalse)):
+            false_nodes.add((child_repr, True))
+        elif isinstance(child_node, AutAcc):
+            acc_nodes.add((child_repr, True))
+
+
+
+def compute_reachability_data(
+        node_id: NodeId,
+        container: IrContainer) -> ExtendedReachabilityData:
     """Starting from node_id as the initial state, compute for this initial
     state and for each consume-state the bool to get to the next consume-state
     or sink-state (aut/omega-true/false or aut-acc) reachable within 1 time step.
@@ -844,9 +897,9 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
     processed_from_nodes: set[ReachabilityStart] = set()
 
     # these sets of nodes are each treated in a uniform way later in the circuit construction
-    #false_nodes: set[NodeId] = set()
-    #true_nodes: set[NodeId] = set()
-    #acc_nodes: set[NodeId] = set()
+    false_nodes: set[ReachabilityStart] = set()
+    true_nodes: set[ReachabilityStart] = set()
+    acc_nodes: set[ReachabilityStart] = set()
 
     while from_nodes_queue:
 
@@ -881,26 +934,8 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
 
                 for child_id in reachable_node.get_child_ids():
 
-                    child_node: PropertyIrNode = container[child_id]
-                    child_repr: NodeId = container.merged_nodes.find(child_id)
-
-                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((child_repr, True))
-                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((child_repr, False))
-
-                    if isinstance(child_node, READ_CONSUME_TYPES):
-                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
-                        current_dict[child_repr, False] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_second, False)
-
-                        # check whether child should be added to from_nodes_queue
-                        if isinstance(child_node, CONSUME_TYPES) and \
-                            (child_repr, True) not in processed_from_nodes and \
-                            (child_repr, True) not in from_nodes_queue:
-
-                            from_nodes_queue.append((child_repr, True))
-                            from_nodes_queue.append((child_repr, False))
-
-                    else:
-                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, None, rhs_stored_first, True)
+                    add_condition_to_child(container, current_dict, child_id, lhs_stored, processed_from_nodes,\
+                        from_nodes_queue, false_nodes, true_nodes, acc_nodes)
 
 
             elif isinstance(reachable_node, READ_CONSUME_TYPES):
@@ -928,31 +963,105 @@ def compute_reachability_data(node_id: NodeId, container: IrContainer) -> Reacha
 
                     logger.debug('lhs_stored: %s', lhs_stored)
 
-                    child_node: PropertyIrNode = container[child_id]
-                    child_repr: NodeId = container.merged_nodes.find(child_id)
-
-                    rhs_stored_first: ReachabilityCondition | None = current_dict.get((child_repr, True))
-                    rhs_stored_second: ReachabilityCondition | None = current_dict.get((child_repr, False))
-
-                    if isinstance(child_node, READ_CONSUME_TYPES):
-                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_first, True)
-                        current_dict[child_repr, False] = combine_bools(container, lhs_stored, child_node.child1, rhs_stored_second, False)
-
-                        # check whether child should be added to from_nodes_queue
-                        if isinstance(child_node, CONSUME_TYPES) and \
-                            (child_repr, True) not in processed_from_nodes and \
-                            (child_repr, True) not in from_nodes_queue:
-
-                            from_nodes_queue.append((child_repr, True))
-                            from_nodes_queue.append((child_repr, False))
-
-                    else:
-                        current_dict[child_repr, True] = combine_bools(container, lhs_stored, None, rhs_stored_first, True)
-
+                    add_condition_to_child(container, current_dict, child_id, lhs_stored, processed_from_nodes,\
+                        from_nodes_queue, false_nodes, true_nodes, acc_nodes)
 
             else:
                 raise ValueError('Encountered unexpected node {reachable_node} in topological order for {from_node}')
 
             first_node = False
 
-    return reachability_data
+    return ExtendedReachabilityData(reachability_data, false_nodes, true_nodes, acc_nodes, processed_from_nodes)
+
+
+
+type SimpleReachabilityDict = dict[tuple[NodeId, bool] | Literal['true', 'false', 'acc'], ReachabilityCondition]
+type SimpleReachabilityData = dict[ReachabilityStart, SimpleReachabilityDict]
+
+
+def simplify_reachability_data(
+    container: IrContainer,
+    ext_reachability_data: ExtendedReachabilityData) -> SimpleReachabilityData:
+    """Filter the reachability data to remove all non-essential nodes (that do
+    not become registers) and simplify sinks and acceptable states, because
+    those shall become a single state, respectively. For each from-node, there
+    is a single boolean condition to reach a true/false-sink or aut-acc,
+    respectively."""
+
+    reachability_data: ReachabilityData = ext_reachability_data.reachability_data
+    simplified_reachability_data: SimpleReachabilityData = {}
+
+    processed_from_nodes: set[ReachabilityStart] = ext_reachability_data.processed_from_nodes
+
+    # find all from-nodes that belong to the sinks or acc-nodes
+    # because they lead into one without any condition
+
+    false_nodes_ext: set[ReachabilityStart] = ext_reachability_data.false_nodes.copy()
+    true_nodes_ext: set[ReachabilityStart] = ext_reachability_data.true_nodes.copy()
+    acc_nodes_ext: set[ReachabilityStart] = ext_reachability_data.acc_nodes.copy()
+
+    # from-nodes where the computation does not end
+    not_end_from_nodes: set[ReachabilityStart] = set()
+
+    for node_repr, polarity in processed_from_nodes:
+        node = container[node_repr]
+
+        if polarity != 'initial':
+            assert isinstance(node, CONSUME_TYPES)
+
+            # NOTE
+            # check not only the successor node, but instead the evaluation result at that node?
+            # there might be a child of the form (omega-or (omega-true, ...)) or similar
+
+            if polarity == True:
+                corresponds_to: NodeId = node.child2
+            else:
+                corresponds_to: NodeId = node.child3
+            corresponds_to_repr: NodeId = container.merged_nodes.find(corresponds_to)
+            if corresponds_to_repr in ext_reachability_data.false_nodes:
+                false_nodes_ext.add((node_repr, polarity))
+            elif corresponds_to_repr in ext_reachability_data.true_nodes:
+                true_nodes_ext.add((node_repr, polarity))
+            elif corresponds_to_repr in ext_reachability_data.acc_nodes:
+                acc_nodes_ext.add((node_repr, polarity))
+            else:
+                not_end_from_nodes.add((node_repr, polarity))
+        else:
+            not_end_from_nodes.add((node_repr, polarity))
+
+
+    end_from_nodes: set[ReachabilityStart] = set().union(false_nodes_ext, true_nodes_ext, acc_nodes_ext)
+
+    # remove all non-essential states from the dict
+    # that is, all those entries where either start or target is non-essential
+    # (essential = non-sink/acc-from-nodes and sink/acc-nodes)
+
+    for from_node_repr, from_dict in reachability_data.items():
+
+        if from_node_repr in end_from_nodes:
+            continue
+
+        simple_from_dict: SimpleReachabilityDict = {}
+        simplified_reachability_data[from_node_repr] = simple_from_dict
+
+        for to_node, polarity in from_dict:
+
+
+            bool_condition: ReachabilityCondition = from_dict[to_node, polarity]
+
+            if (to_node, polarity) in end_from_nodes:
+                # combine all sinks and acc-nodes, respectively
+                # also combine their reachability bools, respectively
+                for (set_to_check, key_name) in [(false_nodes_ext, 'false'), (true_nodes_ext, 'true'), (acc_nodes_ext, 'acc')]:
+                    if (to_node, polarity) in set_to_check:
+                        if key_name in simple_from_dict:
+                            already_stored: ReachabilityCondition = simple_from_dict[key_name]
+                            combine_bools(container, bool_condition, None, already_stored, True)
+                        else:
+                            assert key_name == 'false' or key_name == 'true' or key_name ==  'acc'
+                            simple_from_dict[key_name] = bool_condition
+
+            elif (to_node, polarity) not in end_from_nodes and (to_node, polarity) in processed_from_nodes:
+                simple_from_dict[to_node, polarity] = bool_condition
+
+    return simplified_reachability_data

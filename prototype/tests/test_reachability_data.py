@@ -4,11 +4,13 @@ from pathlib import Path
 
 from hypothesis import Verbosity, given, settings
 from ir.automata import (
+    ExtendedReachabilityData,
     ReachabilityCondition,
     ReachabilityData,
     ReachabilityDict,
     combine_bools,
     compute_reachability_data,
+    simplify_reachability_data,
     topological_order_one_step,
 )
 from ir.base import (
@@ -315,7 +317,8 @@ def test_reachability_bools_simple():
     signal_a: NodeId = container.get_node_id_by_name('a')
     signal_b: NodeId = container.get_node_id_by_name('b')
 
-    reachability_data: ReachabilityData = compute_reachability_data(read_state, container)
+    ext_reachability_data: ExtendedReachabilityData = compute_reachability_data(read_state, container)
+    reachability_data: ReachabilityData = ext_reachability_data.reachability_data
 
     visualize = False
     output_directory: Path = Path('./output')
@@ -394,7 +397,8 @@ def test_reachability_bools_or():
     signal_b: NodeId = container.get_node_id_by_name('b')
     signal_c: NodeId = container.get_node_id_by_name('c')
 
-    reachability_data: ReachabilityData = compute_reachability_data(or_state, container)
+    ext_reachability_data: ExtendedReachabilityData = compute_reachability_data(or_state, container)
+    reachability_data: ReachabilityData = ext_reachability_data.reachability_data
 
     visualize = False
     output_directory: Path = Path('./output')
@@ -498,7 +502,8 @@ def test_reachability_bools_cycle():
         signal_b: NodeId = container.get_node_id_by_name('b')
         signal_c: NodeId = container.get_node_id_by_name('c')
 
-        reachability_data: ReachabilityData = compute_reachability_data(read_a, container)
+        ext_reachability_data: ExtendedReachabilityData = compute_reachability_data(read_a, container)
+        reachability_data: ReachabilityData = ext_reachability_data.reachability_data
 
         visualize = False
         output_directory: Path = Path('./output')
@@ -585,8 +590,9 @@ forbidden_omega_primitives = (OmegaAnd, OmegaAcceptOn, OmegaRejectOn, OmegaCallA
 def test_reachability_bools_random_no_error_omega(doc):
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc), container)
-    reachability_data: ReachabilityData = compute_reachability_data(container.directives[0].node_id, container)
-    assert len(reachability_data) >= 1
+    ext_reachability_data: ExtendedReachabilityData = compute_reachability_data(container.directives[0].node_id, container)
+    assert len(ext_reachability_data.reachability_data) >= 1
+    simplify_reachability_data(container, ext_reachability_data)
 
 @settings(verbosity=Verbosity.verbose, max_examples=50, deadline=500)
 @given(random_ir(final_node_type=AutRead,
@@ -594,5 +600,6 @@ def test_reachability_bools_random_no_error_omega(doc):
 def test_reachability_bools_random_no_error_finite(doc):
     container: IrContainer = IrContainer()
     parse_document(parse_raw_sexpr(doc), container)
-    reachability_data: ReachabilityData = compute_reachability_data(container.directives[0].node_id, container)
-    assert len(reachability_data) >= 1
+    ext_reachability_data = compute_reachability_data(container.directives[0].node_id, container)
+    assert len(ext_reachability_data.reachability_data) >= 1
+    simplify_reachability_data(container, ext_reachability_data)
