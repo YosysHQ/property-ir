@@ -91,5 +91,21 @@ TEST(IrContainerTest, UntypedPlaceholderTypeChecking) {
   EXPECT_EQ(container.canonical_id(p2), AnyNodeId{sig});
 }
 
+TEST(IrContainerTest, ReplaceNode) {
+  IrContainer container;
+
+  BoolNodeId a = container.add_node(node::Signal{"a"});
+  BoolNodeId b = container.add_node(node::Signal{"b"});
+  BoolNodeId ab = container.add_node(node::BoolAnd{{a, b}});
+
+  const auto &old_and = std::get<node::BoolAnd>(container[ab]);
+  BoolNodeId replacement = container.add_node(node::BoolOr{old_and.children});
+  EXPECT_EQ(container.replace_node(ab, replacement), replacement);
+
+  EXPECT_EQ(container.canonical_id(ab), replacement);
+  EXPECT_EQ(std::get<node::BoolOr>(container[ab]).children,
+            (std::vector<BoolNodeId>{a, b}));
+}
+
 } // namespace
 } // namespace property_ir
