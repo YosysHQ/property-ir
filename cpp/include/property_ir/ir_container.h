@@ -27,7 +27,8 @@ public:
   NodeId<std::decay_t<T>::type> add_node(T &&node) {
     constexpr Type type = std::decay_t<T>::type;
     std::size_t index = nodes.size();
-    nodes.emplace_back(std::in_place_type<TypedNode<type>>,
+    nodes.emplace_back(std::in_place_type<Node>,
+                       std::in_place_type<TypedNode<type>>,
                        std::forward<T>(node));
     return NodeId<type>{index};
   }
@@ -42,7 +43,8 @@ public:
   add_node(V &&node) {
     constexpr Type type = std::variant_alternative_t<0, std::decay_t<V>>::type;
     std::size_t index = nodes.size();
-    nodes.emplace_back(std::in_place_type<TypedNode<type>>,
+    nodes.emplace_back(std::in_place_type<Node>,
+                       std::in_place_type<TypedNode<type>>,
                        std::forward<V>(node));
     return NodeId<type>{index};
   }
@@ -61,7 +63,13 @@ public:
   }
 
 private:
-  StableVec<Node> nodes;
+  struct Forward {
+    mutable AnyNodeId target;
+  };
+
+  using Slot = std::variant<Node, Forward>;
+
+  StableVec<Slot> nodes;
 };
 
 } // namespace property_ir
