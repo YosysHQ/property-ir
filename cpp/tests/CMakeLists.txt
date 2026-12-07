@@ -45,3 +45,18 @@ set_target_properties(emitter_test PROPERTIES
 )
 
 gtest_discover_tests(emitter_test)
+
+add_executable(ir_container_test
+  ir_container.cpp
+)
+
+target_link_libraries(ir_container_test PRIVATE
+  property_ir
+  GTest::gtest_main
+)
+
+set_target_properties(ir_container_test PROPERTIES
+  CXX_EXTENSIONS OFF
+)
+
+gtest_discover_tests(ir_container_test)
