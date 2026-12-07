@@ -66,6 +66,13 @@ public:
 
   std::optional<Type> node_type(AnyNodeId id) const;
 
+  void check_type(AnyNodeId id, Type expected_type);
+
+  template <Type T> NodeId<T> check_type(AnyNodeId id) {
+    check_type(id, T);
+    return NodeId<T>{id.index()};
+  }
+
   Node &operator[](AnyNodeId id);
   const Node &operator[](AnyNodeId id) const;
 

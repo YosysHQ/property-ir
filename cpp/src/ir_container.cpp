@@ -1,6 +1,7 @@
 #include "property_ir/ir_container.h"
 
 #include <cstddef>
+#include <stdexcept>
 #include <utility>
 
 namespace property_ir {
@@ -33,6 +34,20 @@ AnyNodeId IrContainer::canonical_id(AnyNodeId id) const {
 
 std::optional<Type> IrContainer::node_type(AnyNodeId id) const {
   return property_ir::node_type((*this)[id]);
+}
+
+void IrContainer::check_type(AnyNodeId id, Type expected_type) {
+  Node &node = (*this)[id];
+  if (auto *placeholder = std::get_if<Placeholder>(&node)) {
+    if (!placeholder->expected_type.has_value()) {
+      placeholder->expected_type = expected_type;
+      return;
+    }
+  }
+
+  if (property_ir::node_type(node) != expected_type) {
+    throw std::invalid_argument("node type mismatch");
+  }
 }
 
 Node &IrContainer::operator[](AnyNodeId id) {
