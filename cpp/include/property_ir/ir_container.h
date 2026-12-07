@@ -81,6 +81,12 @@ public:
     return NodeId<T>{merge_nodes(AnyNodeId{first}, AnyNodeId{second}).index()};
   }
 
+  AnyNodeId replace_node(AnyNodeId old_id, AnyNodeId new_id);
+
+  template <Type T> NodeId<T> replace_node(NodeId<T> old_id, NodeId<T> new_id) {
+    return NodeId<T>{replace_node(AnyNodeId{old_id}, AnyNodeId{new_id}).index()};
+  }
+
   Node &operator[](AnyNodeId id);
   const Node &operator[](AnyNodeId id) const;
 

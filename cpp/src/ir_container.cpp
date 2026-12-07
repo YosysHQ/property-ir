@@ -87,6 +87,20 @@ AnyNodeId IrContainer::merge_nodes(AnyNodeId first, AnyNodeId second) {
   return second;
 }
 
+AnyNodeId IrContainer::replace_node(AnyNodeId old_id, AnyNodeId new_id) {
+  old_id = canonical_id(old_id);
+  new_id = canonical_id(new_id);
+
+  check_same_type(old_id, new_id);
+
+  if (old_id == new_id) {
+    return new_id;
+  }
+
+  nodes[old_id.index()] = Forward{new_id};
+  return new_id;
+}
+
 Node &IrContainer::operator[](AnyNodeId id) {
   return std::get<Node>(nodes[canonical_id(id).index()]);
 }
