@@ -40,6 +40,7 @@ class CodeGenerator:
         self.cpp_types = {}
         self.node_types = {}
         self.expression_types = []
+        self.expression_type_names = set()
         self.collected_options = {}
 
         self.collect_types()
@@ -59,6 +60,7 @@ class CodeGenerator:
             match entry["kind"]:
                 case "expression":
                     self.expression_types.append(cpp_name)
+                    self.expression_type_names.add(name)
                     self.cpp_types[name] = f"{cpp_name}Expr"
                     self.node_types[name] = f"{cpp_name}NodeId"
                 case "literal":
@@ -242,6 +244,38 @@ class CodeGenerator:
                 field_type = f"std::vector<{field_type}>"
             self.node_header.append(f"  {field_type} {argument['name']};")
         self.node_header.append("};\n")
+        self.generate_node_visit_children(struct_name, arguments)
+
+    def generate_node_visit_children(
+        self,
+        struct_name: str,
+        arguments: list[dict],
+    ) -> None:
+        children = [
+            argument
+            for argument in arguments
+            if argument["type"] in self.expression_type_names
+        ]
+        for qualifier in ("", "const "):
+            if not children:
+                self.node_header.append(
+                    f"template <typename F> void visit_children({qualifier}{struct_name} &, F &&) {{}}"
+                )
+                continue
+            self.node_header.append(
+                f"template <typename F> void visit_children({qualifier}{struct_name} &node, F &&fn) {{"
+            )
+            for argument in children:
+                if argument["variadic"]:
+                    self.node_header.append(
+                        f"  for ({qualifier}auto &child : node.{argument['name']}) {{"
+                    )
+                    self.node_header.append("    fn(child);")
+                    self.node_header.append("  }")
+                else:
+                    self.node_header.append(f"  fn(node.{argument['name']});")
+            self.node_header.append("}")
+        self.node_header.append("")
 
     def generate_primitive(
         self,
