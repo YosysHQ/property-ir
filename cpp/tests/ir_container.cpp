@@ -1,6 +1,7 @@
 #include "property_ir/ir_container.h"
 
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 namespace property_ir {
 namespace {
@@ -63,6 +64,31 @@ TEST(IrContainerTest, RecursivePlaceholderAndMerge) {
   EXPECT_EQ(container.canonical_id(
                 std::get<node::AutConsume>(container[loop]).child2),
             def);
+}
+
+TEST(IrContainerTest, UntypedPlaceholderTypeChecking) {
+  IrContainer container;
+
+  AnyNodeId p1 = container.add_placeholder();
+  AnyNodeId p2 = container.add_placeholder();
+  EXPECT_EQ(container.node_type(p1), std::nullopt);
+
+  BoolNodeId typed_p1 = container.check_type<Type::Bool>(p1);
+  EXPECT_EQ(typed_p1.index(), p1.index());
+  EXPECT_EQ(container.node_type(p1), Type::Bool);
+
+  AnyNodeId merged = container.merge_nodes(p1, p2);
+  EXPECT_EQ(container.node_type(merged), Type::Bool);
+
+  ClkPropNodeId wrong = container.add_node(node::ClkPropTrue{});
+  EXPECT_THROW(container.check_type(merged, Type::ClkProp),
+               std::invalid_argument);
+  EXPECT_THROW(container.merge_nodes(merged, wrong), std::invalid_argument);
+
+  BoolNodeId sig = container.add_node(node::Signal{"a"});
+  EXPECT_EQ(container.merge_nodes(merged, sig), AnyNodeId{sig});
+  EXPECT_EQ(container.canonical_id(p1), AnyNodeId{sig});
+  EXPECT_EQ(container.canonical_id(p2), AnyNodeId{sig});
 }
 
 } // namespace
