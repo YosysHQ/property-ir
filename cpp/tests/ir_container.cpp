@@ -107,5 +107,22 @@ TEST(IrContainerTest, ReplaceNode) {
             (std::vector<BoolNodeId>{a, b}));
 }
 
+TEST(IrContainerTest, VisitChildren) {
+  IrContainer container;
+
+  BoolNodeId a = container.add_node(node::Signal{"a"});
+  BoolNodeId b = container.add_node(node::Signal{"b"});
+  BoolNodeId ab = container.add_node(node::BoolAnd{{a, b}});
+
+  std::vector<AnyNodeId> children;
+  visit_children(container[AnyNodeId{ab}],
+                 [&](AnyNodeId child) { children.push_back(child); });
+  EXPECT_EQ(children, (std::vector<AnyNodeId>{a, b}));
+
+  visit_children(container[ab], [&](auto &child) { child = a; });
+  EXPECT_EQ(std::get<node::BoolAnd>(container[ab]).children,
+            (std::vector<BoolNodeId>{a, a}));
+}
+
 } // namespace
 } // namespace property_ir
