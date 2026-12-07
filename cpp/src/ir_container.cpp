@@ -50,6 +50,43 @@ void IrContainer::check_type(AnyNodeId id, Type expected_type) {
   }
 }
 
+void IrContainer::check_same_type(AnyNodeId first, AnyNodeId second) {
+  std::optional<Type> first_type = node_type(first);
+  std::optional<Type> second_type = node_type(second);
+  if (first_type.has_value()) {
+    check_type(second, *first_type);
+  } else if (second_type.has_value()) {
+    check_type(first, *second_type);
+  }
+}
+
+AnyNodeId IrContainer::merge_nodes(AnyNodeId first, AnyNodeId second) {
+  first = canonical_id(first);
+  second = canonical_id(second);
+
+  bool first_is_placeholder =
+      std::holds_alternative<Placeholder>(std::get<Node>(nodes[first.index()]));
+  bool second_is_placeholder = std::holds_alternative<Placeholder>(
+      std::get<Node>(nodes[second.index()]));
+
+  if (!first_is_placeholder && !second_is_placeholder) {
+    throw std::invalid_argument("cannot merge two non-placeholder nodes");
+  }
+
+  if (first == second) {
+    return first;
+  }
+
+  check_same_type(first, second);
+
+  if (!first_is_placeholder) {
+    std::swap(first, second);
+  }
+
+  nodes[first.index()] = Forward{second};
+  return second;
+}
+
 Node &IrContainer::operator[](AnyNodeId id) {
   return std::get<Node>(nodes[canonical_id(id).index()]);
 }

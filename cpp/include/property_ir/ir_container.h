@@ -73,6 +73,14 @@ public:
     return NodeId<T>{id.index()};
   }
 
+  void check_same_type(AnyNodeId first, AnyNodeId second);
+
+  AnyNodeId merge_nodes(AnyNodeId first, AnyNodeId second);
+
+  template <Type T> NodeId<T> merge_nodes(NodeId<T> first, NodeId<T> second) {
+    return NodeId<T>{merge_nodes(AnyNodeId{first}, AnyNodeId{second}).index()};
+  }
+
   Node &operator[](AnyNodeId id);
   const Node &operator[](AnyNodeId id) const;
 
