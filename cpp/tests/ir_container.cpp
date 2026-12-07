@@ -48,5 +48,22 @@ TEST(IrContainerTest, InPlaceEditAndReferenceStability) {
             (std::vector<BoolNodeId>{a, b}));
 }
 
+TEST(IrContainerTest, RecursivePlaceholderAndMerge) {
+  IrContainer container;
+
+  BoolNodeId cond = container.add_node(node::Signal{"cond"});
+  AutNodeId done = container.add_node(node::AutTrue{});
+  AutNodeId loop = container.add_placeholder<Type::Aut>();
+  AutNodeId def = container.add_node(node::AutConsume{cond, loop, done});
+
+  AutNodeId merged = container.merge_nodes(loop, def);
+  EXPECT_EQ(merged, def);
+  EXPECT_EQ(container.canonical_id(loop), def);
+  EXPECT_EQ(std::get<node::AutConsume>(container[loop]).child1, cond);
+  EXPECT_EQ(container.canonical_id(
+                std::get<node::AutConsume>(container[loop]).child2),
+            def);
+}
+
 } // namespace
 } // namespace property_ir
