@@ -31,6 +31,10 @@ AnyNodeId IrContainer::canonical_id(AnyNodeId id) const {
   return root;
 }
 
+std::optional<Type> IrContainer::node_type(AnyNodeId id) const {
+  return property_ir::node_type((*this)[id]);
+}
+
 Node &IrContainer::operator[](AnyNodeId id) {
   return std::get<Node>(nodes[canonical_id(id).index()]);
 }

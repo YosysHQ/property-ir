@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -31,6 +32,19 @@ template <Type T> struct TypedNode;
 #include "property_ir/node_declarations.inc"
 
 template <Type T> using TypedNode = typename detail::TypedNode<T>::type;
+
+inline std::optional<Type> node_type(const Node &node) {
+  return std::visit(
+      [](const auto &inner) -> std::optional<Type> {
+        using T = std::decay_t<decltype(inner)>;
+        if constexpr (std::is_same_v<T, Placeholder>) {
+          return inner.expected_type;
+        } else {
+          return std::variant_alternative_t<0, T>::type;
+        }
+      },
+      node);
+}
 
 } // namespace property_ir
 

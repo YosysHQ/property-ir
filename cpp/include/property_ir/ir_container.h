@@ -64,6 +64,8 @@ public:
     return NodeId<T>{canonical_id(AnyNodeId{id}).index()};
   }
 
+  std::optional<Type> node_type(AnyNodeId id) const;
+
   Node &operator[](AnyNodeId id);
   const Node &operator[](AnyNodeId id) const;
 
