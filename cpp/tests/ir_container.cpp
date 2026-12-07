@@ -31,5 +31,22 @@ TEST(IrContainerTest, BuildAndInspect) {
   EXPECT_EQ(container.node_type(ranged), Type::ClkProp);
 }
 
+TEST(IrContainerTest, InPlaceEditAndReferenceStability) {
+  IrContainer container;
+
+  BoolNodeId a = container.add_node(node::Signal{"a"});
+  BoolNodeId b = container.add_node(node::Signal{"b"});
+  BoolNodeId ab = container.add_node(node::BoolAnd{{a}});
+
+  auto &conj = std::get<node::BoolAnd>(container[ab]);
+  for (int i = 0; i < 64; ++i) {
+    container.add_node(node::Constant{i % 2 == 0});
+  }
+
+  conj.children.push_back(b);
+  EXPECT_EQ(std::get<node::BoolAnd>(container[ab]).children,
+            (std::vector<BoolNodeId>{a, b}));
+}
+
 } // namespace
 } // namespace property_ir
