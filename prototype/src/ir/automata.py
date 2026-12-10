@@ -815,8 +815,8 @@ type ReachabilityData = dict[ReachabilityStart, ReachabilityDict]
 @dataclass
 class ExtendedReachabilityData:
     reachability_data: ReachabilityData
-    true_nodes: set[ReachabilityStart]
     false_nodes: set[ReachabilityStart]
+    true_nodes: set[ReachabilityStart]
     acc_nodes: set[ReachabilityStart]
     processed_from_nodes: set[ReachabilityStart]
 
@@ -877,13 +877,11 @@ def compute_reachability_data(
 
     repr_id: NodeId = container.merged_nodes.find(node_id)
 
-    #assert container.evaluation_results is not None
-
     # from-nodes: initial state, consume-states
-    # to-nodes: consume-states, omega-true, aut-acc (depending on automaton type)
+    # to-nodes: consume-states, omega-true/false, aut-acc (depending on automaton type)
 
-    # the bool condition of a consume-state needs
-    # be counted towards the path leading to it, but not the path leading from it
+    # the bool condition of a consume-state needs to be counted towards
+    # the path leading to it, not the path leading from it
     # (because the check is part of the previous time step)
 
     # NOTE at the moment condition (true) is handled exactly like all other bools
@@ -986,51 +984,23 @@ def simplify_reachability_data(
     not become registers) and simplify sinks and acceptable states, because
     those shall become a single state, respectively. For each from-node, there
     is a single boolean condition to reach a true/false-sink or aut-acc,
-    respectively."""
+    respectively.
+    Assume that the input automaton that the ext_reachability_data is based on
+    is sink-normalized."""
 
     reachability_data: ReachabilityData = ext_reachability_data.reachability_data
     simplified_reachability_data: SimpleReachabilityData = {}
 
     processed_from_nodes: set[ReachabilityStart] = ext_reachability_data.processed_from_nodes
 
-    # find all from-nodes that belong to the sinks or acc-nodes
-    # because they lead into one without any condition
+    # because we assume that the input automaton was sink-normalized
+    # there are no nodes present that should actually be a true/false-sink
 
-    false_nodes_ext: set[ReachabilityStart] = ext_reachability_data.false_nodes.copy()
-    true_nodes_ext: set[ReachabilityStart] = ext_reachability_data.true_nodes.copy()
-    acc_nodes_ext: set[ReachabilityStart] = ext_reachability_data.acc_nodes.copy()
+    false_nodes: set[ReachabilityStart] = ext_reachability_data.false_nodes
+    true_nodes: set[ReachabilityStart] = ext_reachability_data.true_nodes
+    acc_nodes: set[ReachabilityStart] = ext_reachability_data.acc_nodes
 
-    # from-nodes where the computation does not end
-    not_end_from_nodes: set[ReachabilityStart] = set()
-
-    for node_repr, polarity in processed_from_nodes:
-        node = container[node_repr]
-
-        if polarity != 'initial':
-            assert isinstance(node, CONSUME_TYPES)
-
-            # NOTE
-            # check not only the successor node, but instead the evaluation result at that node?
-            # there might be a child of the form (omega-or (omega-true, ...)) or similar
-
-            if polarity == True:
-                corresponds_to: NodeId = node.child2
-            else:
-                corresponds_to: NodeId = node.child3
-            corresponds_to_repr: NodeId = container.merged_nodes.find(corresponds_to)
-            if corresponds_to_repr in ext_reachability_data.false_nodes:
-                false_nodes_ext.add((node_repr, polarity))
-            elif corresponds_to_repr in ext_reachability_data.true_nodes:
-                true_nodes_ext.add((node_repr, polarity))
-            elif corresponds_to_repr in ext_reachability_data.acc_nodes:
-                acc_nodes_ext.add((node_repr, polarity))
-            else:
-                not_end_from_nodes.add((node_repr, polarity))
-        else:
-            not_end_from_nodes.add((node_repr, polarity))
-
-
-    end_from_nodes: set[ReachabilityStart] = set().union(false_nodes_ext, true_nodes_ext, acc_nodes_ext)
+    end_nodes: set[ReachabilityStart] = set().union(false_nodes, true_nodes, acc_nodes)
 
     # remove all non-essential states from the dict
     # that is, all those entries where either start or target is non-essential
@@ -1038,30 +1008,26 @@ def simplify_reachability_data(
 
     for from_node_repr, from_dict in reachability_data.items():
 
-        if from_node_repr in end_from_nodes:
-            continue
-
         simple_from_dict: SimpleReachabilityDict = {}
         simplified_reachability_data[from_node_repr] = simple_from_dict
 
         for to_node, polarity in from_dict:
 
-
             bool_condition: ReachabilityCondition = from_dict[to_node, polarity]
 
-            if (to_node, polarity) in end_from_nodes:
+            if (to_node, polarity) in end_nodes:
                 # combine all sinks and acc-nodes, respectively
                 # also combine their reachability bools, respectively
-                for (set_to_check, key_name) in [(false_nodes_ext, 'false'), (true_nodes_ext, 'true'), (acc_nodes_ext, 'acc')]:
+                for (set_to_check, key_name) in [(false_nodes, 'false'), (true_nodes, 'true'), (acc_nodes, 'acc')]:
                     if (to_node, polarity) in set_to_check:
                         if key_name in simple_from_dict:
                             already_stored: ReachabilityCondition = simple_from_dict[key_name]
-                            combine_bools(container, bool_condition, None, already_stored, True)
+                            simple_from_dict[key_name] = combine_bools(container, bool_condition, None, already_stored, True)
                         else:
                             assert key_name == 'false' or key_name == 'true' or key_name ==  'acc'
                             simple_from_dict[key_name] = bool_condition
 
-            elif (to_node, polarity) not in end_from_nodes and (to_node, polarity) in processed_from_nodes:
+            elif (to_node, polarity) not in end_nodes and (to_node, polarity) in processed_from_nodes:
                 simple_from_dict[to_node, polarity] = bool_condition
 
     return simplified_reachability_data
