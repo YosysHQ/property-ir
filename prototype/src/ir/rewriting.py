@@ -407,7 +407,7 @@ def prepare_child_mappings(node_to_replace: PropertyIrNode, rule: RewriteRule) -
 
 def replace_single_node(container: IrContainer, node_id: NodeId, rule: RewriteRule, add_identifiers_to_container: bool = False):
     """Replace a single node in the container in-place by an expression. The LHS of the rewrite rule has the form
-    ['new_primitive_name', 'argument_identifier1', ...] and the RHS is a RawSExprList that can use the
+    ['primitive_name', 'argument_identifier1', ...] and the RHS is a RawSExprList that can use the
     argument identifiers of the LHS to refer to the children of the node to replace.
     Thus, the LHS must be a list of strings (might extend to more complex patterns as needed).
     If add_identifiers_to_container is True, the child identifiers of the LHS of the rule will be uniquified and
@@ -454,10 +454,7 @@ def replace_single_node(container: IrContainer, node_id: NodeId, rule: RewriteRu
     # for this, add new placeholder that has the (representative) node_id of the node to replace
     # then instantiate/merge this new placeholder with root of the RHS (no references need to be rewritten this way)
 
-    new_placeholder_node: PropertyIrNode = PlaceholderNode(ir_container=container, node_id=node_id_repr, expected_type=node_to_replace.type_class())
-    container.nodes[node_id_repr] = new_placeholder_node
-    new_placeholder_node.instantiate_placeholder(root_node)
-
+    container.replace_node_id_by_node(node_id_repr, root_node)
 
 
 def prepare_rhs(rhs: RawSExpr, literals_to_replace: dict[str, RawSExpr], child_name_mapping: dict[str, str], children_list_to_expand: tuple[str | None, list[str]]) -> RawSExpr:

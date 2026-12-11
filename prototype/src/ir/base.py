@@ -865,6 +865,19 @@ class IrContainer:
     def add_directive(self, directive: Directive):
         self.directives.append(directive)
 
+    def replace_node_id_by_node(self, node_id: NodeId, new_node: PropertyIrNode):
+        """Replace the existing node with the given node_id by some new node
+        that is already part of the container (with some other node id).
+        This is done by adding a PlaceholderNode with node_id and instantiating
+        it with the new node. They must have the same type_class."""
+
+        node_repr: NodeId = self.merged_nodes.find(node_id)
+        old_node: PropertyIrNode = self[node_id]
+        assert old_node.type_class() == new_node.type_class(), 'Cannot replace by node with mismatching type class'
+        new_placeholder_node: PropertyIrNode = PlaceholderNode(ir_container=self, node_id=node_repr, expected_type=old_node.type_class())
+        self.nodes[node_repr] = new_placeholder_node
+        new_placeholder_node.instantiate_placeholder(new_node)
+
     def copy_directives_to_container(self, container: IrContainer, id_renaming: dict[NodeId, NodeId] | Callable[[NodeId], NodeId]):
         """Copy all directives of this container into another container in the same order while renaming the node ids stored in them
         using the provided dict."""
