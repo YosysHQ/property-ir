@@ -25,6 +25,7 @@ from .rewriting import (
 from .semantic_evaluation.evaluate_automaton import (
     FiniteMemoDict,
     OmegaMemoDict,
+    evaluate_finite_automaton,
     evaluate_omega_automaton,
 )
 from .semantic_evaluation.evaluate_simple import (
@@ -606,6 +607,8 @@ def compute_output_bits_omega(container: IrContainer):
         if current_repr in evaluation_results or not isinstance(container[current_repr], OmegaAutomaton):
             continue
 
+        explored_nodes.add(current_repr)
+
         for child_id in container[current_id].get_child_ids():
             child_repr: NodeId = container.merged_nodes.find(child_id)
             if child_repr not in explored_nodes and isinstance(container[child_repr], OmegaAutomaton):
@@ -644,6 +647,107 @@ def compute_output_bits_omega(container: IrContainer):
     container.evaluation_results = evaluation_results
     return evaluation_results
 
+
+
+#----------------------+
+# SINK NORMALIZATION   |
+#----------------------+
+
+
+def find_false_sinks_aut(container: IrContainer):
+    """Identify finite automaton states that cannot lead to a match in the
+    future (using the top-symbol).
+    The input must be an ABA/AFA, but omega-accept-on and omega-reject-on
+    primitives are allowed."""
+
+    trace_weak: Trace = Trace((),  'top_omega')
+
+    impossible_match_ids: set[NodeId] = set()
+
+    bool_results: BoolMemoDict = {}
+    finite_results: FiniteMemoDict = {}
+
+    nodes_to_process: deque[NodeId] = deque(container.get_sink_nodes())
+    queued_nodes: set[NodeId] = set()
+    finished_nodes: set[NodeId] = set()
+
+    while len(nodes_to_process) > 0:
+
+        current_id: NodeId = nodes_to_process.popleft()
+        current_repr: NodeId = container.merged_nodes.find(current_id)
+
+        if current_repr in finished_nodes or not isinstance(container[current_repr], FiniteAutomaton):
+            continue
+
+        queued_nodes.add(current_repr)
+
+        for child_id in container[current_repr].get_child_ids():
+            child_repr: NodeId = container.merged_nodes.find(child_id)
+            if child_repr not in queued_nodes and isinstance(container[child_repr], FiniteAutomaton):
+                nodes_to_process.appendleft(child_repr)
+                queued_nodes.add(child_repr)
+
+        # compute evaluation results
+        matches: list[FencepostPosition] = evaluate_finite_automaton(
+            current_repr, container, trace_weak, FencepostPosition(('at', 0)), bool_results, finite_results)
+
+        if len(matches) == 0:
+            impossible_match_ids.add(current_repr)
+
+        finished_nodes.add(current_repr)
+
+    return impossible_match_ids
+
+
+def sink_normalization(container: IrContainer):
+    """Identify states that are equivalent to true/false-sinks, and replace them
+    in-place by omega-true/false or aut-false. The primitive aut-true should not
+    occur in the container, because it never gets constructed.
+    The input must be an ABA/AFA, but omega-accept-on and omega-reject-on
+    primitives are allowed."""
+
+    if container.evaluation_results is None:
+        omega_eval_results: dict[NodeId, EvaluationResult] = compute_output_bits_omega(container)
+    else:
+        omega_eval_results: dict[NodeId, EvaluationResult] = container.evaluation_results
+    impossible_match_ids: set[NodeId] = find_false_sinks_aut(container)
+
+    nodes_to_process: deque[NodeId] = deque(container.get_sink_nodes())
+    queued_nodes: set[NodeId] = set()
+    finished_nodes: set[NodeId] = set()
+
+    while len(nodes_to_process) > 0:
+
+        current_id: NodeId = nodes_to_process.popleft()
+        current_repr: NodeId = container.merged_nodes.find(current_id)
+        current_node: PropertyIrNode = container[current_repr]
+
+        if current_repr in finished_nodes or not isinstance(current_node, (FiniteAutomaton, OmegaAutomaton)):
+            continue
+
+        queued_nodes.add(current_repr)
+        finished_nodes.add(current_repr)
+
+        if isinstance(current_node, OmegaAutomaton):
+            if omega_eval_results[current_repr] == EvaluationResult.FAILS and not isinstance(current_node, OmegaFalse):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaFalse, {})
+                container.replace_node_id_by_node(current_repr, new_node)
+                continue
+            elif omega_eval_results[current_repr] == EvaluationResult.HOLDS_STRONGLY and not isinstance(current_node, OmegaTrue):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaTrue, {})
+                container.replace_node_id_by_node(current_repr, new_node)
+                continue
+        elif isinstance(current_node, FiniteAutomaton):
+            if current_repr in impossible_match_ids and not isinstance(current_node, AutFalse):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(AutFalse, {})
+                container.replace_node_id_by_node(current_repr, new_node)
+                continue
+
+        for child_id in current_node.get_child_ids():
+            child_repr: NodeId = container.merged_nodes.find(child_id)
+            if child_repr not in queued_nodes and isinstance(container[child_repr], (FiniteAutomaton, OmegaAutomaton)):
+                nodes_to_process.appendleft(child_repr)
+                queued_nodes.add(child_repr)
 
 
 
@@ -871,7 +975,7 @@ def compute_reachability_data(
     state and for each consume-state the bool to get to the next consume-state
     or sink-state (aut/omega-true/false or aut-acc) reachable within 1 time step.
     This information is needed for the circuit construction.
-    The input automaton must be an NFA/NBA.
+    The input automaton must be an NFA/NBA. It should be sink-normalized.
     The successor of aut-acc must be aut-false, and there must not exist a cycle
     without consume-states."""
 

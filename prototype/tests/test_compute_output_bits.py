@@ -1,7 +1,13 @@
 from logging import getLogger
+from pathlib import Path
 
 from hypothesis import Verbosity, given, settings
-from ir.automata import EvaluationResult, compute_output_bits_omega
+from ir.automata import (
+    EvaluationResult,
+    compute_output_bits_omega,
+    find_false_sinks_aut,
+    sink_normalization,
+)
 from ir.base import Bool, FiniteAutomaton, IrContainer, NodeId, OmegaAutomaton
 from ir.parsing import parse_document, parse_raw_sexpr
 from ir.primitives.automata_primitives import (
@@ -117,7 +123,6 @@ def test_output_bits_omega_infinite_suffix_cycle():
         (parse-sexpr omega1)
         (parse-sexpr omega2)
         (parse-sexpr or1)
-        (parse-sexpr and1)
         (parse-sexpr and1)
         (parse-sexpr omega1_strong)
         (parse-sexpr omega2_strong)
@@ -373,3 +378,278 @@ def test_output_bits_omega_random_no_error(doc):
     compute_output_bits_omega(container)
     assert container.evaluation_results is not None
     assert root_node_repr in container.evaluation_results
+
+
+def test_sink_normalization_omega():
+
+    input_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare omega1 (omega-true))
+        (declare omega2 (omega-false))
+        (declare omega3 (omega-weak-consume a (omega-true) (omega-false)))
+        (declare omega4 (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false)))
+        (declare omega5 (omega-weak-consume a (omega-weak-consume b (omega-false) (omega-false)) (omega-false)))
+
+        (declare-rec (declare omega_cycle
+            (omega-weak-consume a
+                omega2
+                (omega-false)
+            )
+        ))
+
+        (declare omega_and (omega-and omega1 omega2))
+
+        (declare-rec (declare omega_strong
+            (omega-strong-consume a
+                omega_strong
+                (omega-false)
+            )
+        ))
+
+        (declare-rec (declare always_a
+            (omega-weak-consume-acc a
+                always_a
+                (omega-false)
+            )
+        ))
+
+        (declare omega6 (omega-or (omega-true) omega_cycle))
+        (declare omega7 (omega-weak-consume a (omega-weak-consume b (omega-or (omega-true) omega_cycle) (omega-false)) (omega-false)))
+        (declare-rec
+            (declare omega7_rec (omega-weak-consume a (omega-weak-consume b omega7_inner (omega-false)) (omega-false)))
+            (declare omega7_inner (omega-or (omega-true) omega_cycle))
+        )
+
+        (declare omega_acc_1 (omega-accept-on c omega_cycle))
+        (declare omega_rej_1 (omega-reject-on c omega_cycle))
+
+        (declare omega_acc_2 (omega-accept-on c
+            (omega-weak-consume a (omega-weak-consume b (omega-or (omega-true) omega_cycle) (omega-false)) (omega-false))))
+        (declare omega_rej_2 (omega-reject-on c
+            (omega-weak-consume a (omega-weak-consume b (omega-or (omega-true) omega_cycle) (omega-false)) (omega-false))))
+
+        (parse-sexpr omega1)
+        (parse-sexpr omega2)
+        (parse-sexpr omega3)
+        (parse-sexpr omega4)
+        (parse-sexpr omega5)
+        (parse-sexpr omega_cycle)
+        (parse-sexpr omega_and)
+        (parse-sexpr omega_strong)
+        (parse-sexpr always_a)
+        (parse-sexpr omega6)
+        (parse-sexpr omega7)
+        (parse-sexpr omega7_rec)
+        (parse-sexpr omega_acc_1)
+        (parse-sexpr omega_rej_1)
+        (parse-sexpr omega_acc_2)
+        (parse-sexpr omega_rej_2)
+
+    )"""
+
+    output_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare omega1 (omega-true))
+        (declare omega2 (omega-false))
+        (declare omega3 (omega-weak-consume a (omega-true) (omega-false)))
+        (declare omega4 (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false)))
+        (declare omega5 (omega-false))
+        (declare omega_cycle (omega-false))
+        (declare omega_and (omega-false))
+        (declare omega_strong (omega-false))
+        (declare-rec (declare always_a
+            (omega-weak-consume-acc a
+                always_a
+                (omega-false)
+            )
+        ))
+        (declare omega6 (omega-true))
+        (declare omega7 (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false)))
+        (declare-rec
+            (declare omega7_rec (omega-weak-consume a (omega-weak-consume b omega7_inner (omega-false)) (omega-false)))
+            (declare omega7_inner (omega-true))
+        )
+
+        (declare omega_acc_1 (omega-false))
+        (declare omega_rej_1 (omega-false))
+
+        (declare omega_acc_2 (omega-accept-on c
+            (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false))))
+        (declare omega_rej_2 (omega-reject-on c
+            (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false))))
+
+
+        (parse-sexpr omega1)
+        (parse-sexpr omega2)
+        (parse-sexpr omega3)
+        (parse-sexpr omega4)
+        (parse-sexpr omega5)
+        (parse-sexpr omega_cycle)
+        (parse-sexpr omega_and)
+        (parse-sexpr omega_strong)
+        (parse-sexpr always_a)
+        (parse-sexpr omega6)
+        (parse-sexpr omega7)
+        (parse-sexpr omega7_rec)
+        (parse-sexpr omega_acc_1)
+        (parse-sexpr omega_rej_1)
+        (parse-sexpr omega_acc_2)
+        (parse-sexpr omega_rej_2)
+
+    )"""
+
+    input_container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(input_doc), input_container)
+    compute_output_bits_omega(input_container)
+
+    omega7_inner: NodeId = input_container.get_node_id_by_name('omega7_inner')
+
+    assert input_container.evaluation_results is not None
+    assert input_container.evaluation_results[omega7_inner] == EvaluationResult.HOLDS_STRONGLY
+
+    sink_normalization(input_container)
+
+    output_container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(output_doc), output_container)
+
+    input_container.canonical_id_renaming()
+    output_container.canonical_id_renaming()
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        input_container.show_graph(output_directory / 'sink_normalization.png')
+
+    assert input_container == output_container
+
+
+
+def test_sink_normalization_aut():
+
+    input_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare aut1 (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false)))
+        (declare aut2 (aut-consume a (aut-acc (aut-false)) (aut-consume b (aut-false) (aut-false)) ))
+        (declare aut3 (aut-consume a (aut-consume b (aut-false) (aut-false)) (aut-false)))
+
+        (declare-rec (declare aut_or_4
+            (aut-consume a
+                (aut-or aut_or_4 (aut-consume b (aut-acc (aut-false)) (aut-consume c (aut-false) (aut-false))))
+                (aut-false)
+            )
+        ))
+
+        (declare-rec (declare aut_and_5
+            (aut-and
+                (aut-consume a (aut-acc (aut-false)) (aut-false))
+                (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false))
+            )
+        ))
+
+        (parse-sexpr aut1)
+        (parse-sexpr aut2)
+        (parse-sexpr aut3)
+        (parse-sexpr aut_or_4)
+        (parse-sexpr aut_and_5)
+
+    )"""
+
+    output_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+        (declare-input c)
+
+        (declare aut1 (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false)))
+        (declare aut2 (aut-consume a (aut-acc (aut-false)) (aut-false) ))
+        (declare aut3 (aut-false))
+
+        (declare-rec (declare aut_or_4
+            (aut-consume a
+                (aut-or aut_or_4 (aut-consume b (aut-acc (aut-false)) (aut-false)))
+                (aut-false)
+            )
+        ))
+
+        (declare aut_and_5 (aut-false))
+
+        (parse-sexpr aut1)
+        (parse-sexpr aut2)
+        (parse-sexpr aut3)
+        (parse-sexpr aut_or_4)
+        (parse-sexpr aut_and_5)
+
+    )"""
+
+    input_container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(input_doc), input_container)
+
+    sink_normalization(input_container)
+
+    output_container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(output_doc), output_container)
+
+    input_container.canonical_id_renaming()
+    output_container.canonical_id_renaming()
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        input_container.show_graph(output_directory / 'sink_normalization_output.png')
+        output_container.show_graph(output_directory / 'sink_normalization_expected_output.png')
+
+    assert input_container == output_container
+
+
+def test_declare_rec_difference():
+
+    input_doc1: str = """(document
+        (declare-input a)
+        (declare-input b)
+
+        (declare-rec (declare aut_and_5
+            (aut-and
+                (aut-consume a (aut-acc (aut-false)) (aut-false))
+                (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false))
+            )
+        ))
+
+        (parse-sexpr aut_and_5)
+    )"""
+
+    input_doc2: str = """(document
+        (declare-input a)
+        (declare-input b)
+
+        (declare aut_and_5
+            (aut-and
+                (aut-consume a (aut-acc (aut-false)) (aut-false))
+                (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false))
+            )
+        )
+
+        (parse-sexpr aut_and_5)
+    )"""
+
+    container1: IrContainer = IrContainer()
+    container2: IrContainer = IrContainer()
+
+    parse_document(parse_raw_sexpr(input_doc1), container1)
+    parse_document(parse_raw_sexpr(input_doc2), container2)
+
+    container1.canonical_id_renaming()
+    container2.canonical_id_renaming()
+
+    impossible_match_ids1: set[NodeId] = find_false_sinks_aut(container1)
+    impossible_match_ids2: set[NodeId] = find_false_sinks_aut(container2)
+
+    assert container1 == container2
+    assert impossible_match_ids1 == impossible_match_ids2
