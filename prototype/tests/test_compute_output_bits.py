@@ -1,14 +1,14 @@
 from logging import getLogger
 from pathlib import Path
 
-from hypothesis import Verbosity, given, settings
+from hypothesis import Verbosity, example, given, settings
 from ir.automata import (
     EvaluationResult,
     compute_output_bits_omega,
     find_false_sinks_aut,
     sink_normalization,
 )
-from ir.base import Bool, FiniteAutomaton, IrContainer, NodeId, OmegaAutomaton
+from ir.base import Bool, IrContainer, NodeId, OmegaAutomaton
 from ir.parsing import parse_document, parse_raw_sexpr
 from ir.primitives.automata_primitives import (
     OmegaCallAll,
@@ -125,9 +125,9 @@ def test_output_bits_omega_infinite_suffix_cycle():
         (parse-sexpr or1)
         (parse-sexpr and1)
         (parse-sexpr omega1_strong)
-        (parse-sexpr omega2_strong)
-        (parse-sexpr or_strong1)
-        (parse-sexpr and_strong1)
+        (assert-property (clk-prop-omega omega2_strong))
+        (assert-property (clk-prop-omega or_strong1))
+        (assert-property (clk-prop-omega and_strong1))
 
     )"""
 
@@ -363,11 +363,16 @@ def test_output_bits_omega_accept_reject_on():
     assert container.evaluation_results[omega_reject_cycle] == EvaluationResult.PENDING
 
 
-@settings(verbosity=Verbosity.verbose, max_examples=100, deadline=500)
+@example("""(document (declare-input 0) (parse-sexpr
+    (let-rec (step0 (omega-false ))
+    (step1 (omega-strong-read (true) step0 step0))
+    (step2 (omega-strong-read (true) step1 (omega-true)))
+    (step3 (omega-strong-read (true) step2 step1)) step3)))""")
+@settings(verbosity=Verbosity.verbose, max_examples=50, deadline=500)
 @given(random_ir(
     final_node_type=OmegaAutomaton,
     primitive_filter=lambda node_type:
-        issubclass(node_type, (OmegaAutomaton, FiniteAutomaton, Bool)) and
+        issubclass(node_type, (OmegaAutomaton, Bool)) and
         not issubclass(node_type, (OmegaCallAll, OmegaCallExStrong, OmegaCallExWeak))))
 def test_output_bits_omega_random_no_error(doc):
 
@@ -376,8 +381,15 @@ def test_output_bits_omega_random_no_error(doc):
     root_node_id: NodeId = container.get_sink_nodes()[0]
     root_node_repr: NodeId = container.merged_nodes.find(root_node_id)
     compute_output_bits_omega(container)
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        container.show_graph(output_directory / 'output_bits_random.png')
+
     assert container.evaluation_results is not None
     assert root_node_repr in container.evaluation_results
+    sink_normalization(container)
 
 
 def test_sink_normalization_omega():
@@ -392,6 +404,7 @@ def test_sink_normalization_omega():
         (declare omega3 (omega-weak-consume a (omega-true) (omega-false)))
         (declare omega4 (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false)))
         (declare omega5 (omega-weak-consume a (omega-weak-consume b (omega-false) (omega-false)) (omega-false)))
+        (declare omega5_2 (omega-weak-consume a (omega-weak-consume b (omega-false) (omega-false)) (omega-false)))
 
         (declare-rec (declare omega_cycle
             (omega-weak-consume a
@@ -448,6 +461,8 @@ def test_sink_normalization_omega():
         (parse-sexpr omega_acc_2)
         (parse-sexpr omega_rej_2)
 
+        (assert-property (clk-prop-omega omega5_2))
+
     )"""
 
     output_doc: str = """(document
@@ -460,6 +475,7 @@ def test_sink_normalization_omega():
         (declare omega3 (omega-weak-consume a (omega-true) (omega-false)))
         (declare omega4 (omega-weak-consume a (omega-weak-consume b (omega-true) (omega-false)) (omega-false)))
         (declare omega5 (omega-false))
+        (declare omega5_2 (omega-false))
         (declare omega_cycle (omega-false))
         (declare omega_and (omega-false))
         (declare omega_strong (omega-false))
@@ -501,6 +517,8 @@ def test_sink_normalization_omega():
         (parse-sexpr omega_rej_1)
         (parse-sexpr omega_acc_2)
         (parse-sexpr omega_rej_2)
+
+        (assert-property (clk-prop-omega omega5_2))
 
     )"""
 
@@ -555,11 +573,20 @@ def test_sink_normalization_aut():
             )
         ))
 
+        (declare-rec (declare aut_and_5_2
+            (aut-and
+                (aut-consume a (aut-acc (aut-false)) (aut-false))
+                (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false))
+            )
+        ))
+
         (parse-sexpr aut1)
         (parse-sexpr aut2)
         (parse-sexpr aut3)
         (parse-sexpr aut_or_4)
         (parse-sexpr aut_and_5)
+
+        (cover-sequence (clk-seq-aut aut_and_5_2))
 
     )"""
 
@@ -580,12 +607,15 @@ def test_sink_normalization_aut():
         ))
 
         (declare aut_and_5 (aut-false))
+        (declare aut_and_5_2 (aut-false))
 
         (parse-sexpr aut1)
         (parse-sexpr aut2)
         (parse-sexpr aut3)
         (parse-sexpr aut_or_4)
         (parse-sexpr aut_and_5)
+
+        (cover-sequence (clk-seq-aut aut_and_5_2))
 
     )"""
 

@@ -16,8 +16,10 @@ from ir.automata import (
     remove_all_subcalls,
     simple_to_automaton,
     simplify_reachability_data,
+    sink_normalization,
     topological_order_one_step,
     unroll_aut_repeat_primitives,
+    wrap_root_sink_in_or,
 )
 from ir.base import (
     ClockedProperty,
@@ -74,6 +76,7 @@ from ir.primitives.simple_primitives import (
     SeqFirstMatch,
     SeqIntersect,
     SeqNoMatch,
+    SeqRepeat,
 )
 from pytest import raises
 
@@ -928,6 +931,7 @@ forbidden_primitives = (
             PropNexttime, PropStrongNexttime,
             PropOverlappedImplication,
             SeqFirstMatch, # requires determinization
+            SeqRepeat, # examples getting very large with this
             FiniteAutomaton, OmegaAutomaton, ClockedProperty, ClockedSequence
         )
 
@@ -936,16 +940,57 @@ def check_random_constructed_automaton_reachability(doc: str):
     parse_document(parse_raw_sexpr(doc), input_container)
     prepare_container_for_automaton_translation(input_container)
     output_container: IrContainer = simple_to_automaton(input_container)
+
+    visualize = False
+    output_directory: Path = Path('./output')
+
     unroll_aut_repeat_primitives(output_container)
+    output_container.bypass_placeholders()
+
+    len_before_automaton_construction: int = len(input_container.nodes)
+    len_before_subcall_removal: int = len(output_container.nodes)
+
+    if visualize:
+        output_container.show_graph(output_directory / 'output_before_subcall_removal.png')
+
     remove_all_subcalls(output_container)
+
+    len_after_subcall_removal: int = len(output_container.nodes)
+
+    input_container.canonical_id_renaming(remove_unreachable_declared_nodes=True)
+    output_container.canonical_id_renaming(remove_unreachable_declared_nodes=True)
+
+    len_after_subcall_removal_trimmed: int = len(output_container.nodes)
+
+    if visualize:
+        input_container.show_graph(output_directory / 'input_constr_reach.png')
+        output_container.show_graph(output_directory / 'output_constr_reach.png')
+
+    sink_normalization(output_container)
+
+    len_after_sink_normalization: int = len(output_container.nodes)
+    output_container.canonical_id_renaming(remove_unreachable_declared_nodes=True)
+    len_after_sink_normalization_trimmed: int = len(output_container.nodes)
+
+    wrap_root_sink_in_or(output_container)
     root_node_id2: NodeId = output_container.get_sink_nodes()[0]
     root_node2: PropertyIrNode = output_container[root_node_id2]
     assert isinstance(root_node2, (ClkPropOmega, ClkSeqAut))
     automaton_root_id: NodeId = root_node2.child
-    omega_raw_sexpr = output_container.output_container()
-    logger.debug(omega_raw_sexpr)
+    raw_sexpr = output_container.output_container()
+    logger.debug(raw_sexpr)
     ext_reachability_data = compute_reachability_data(automaton_root_id, output_container)
-    simplify_reachability_data(output_container, ext_reachability_data)
+    simple_reach_data: SimpleReachabilityData = simplify_reachability_data(output_container, ext_reachability_data)
+
+    logger.debug('Input: %s', doc)
+    logger.debug('Nodes in container before automaton construction: %s', len_before_automaton_construction)
+    logger.debug('Nodes in container before subcall removal: %s', len_before_subcall_removal)
+    logger.debug('Nodes in container after subcall removal: %s', len_after_subcall_removal)
+    logger.debug('Nodes in container after subcall removal (trimmed): %s', len_after_subcall_removal_trimmed)
+    logger.debug('Nodes in container after sink normalization: %s', len_after_sink_normalization)
+    logger.debug('Nodes in container after sink normalization (trimmed): %s', len_after_sink_normalization_trimmed)
+    logger.debug('Start nodes in simple_reach_data: %s', len(simple_reach_data))
+
 
 @settings(max_examples=50, deadline=10000)
 @given(random_ir_simple(final_node_type=Property,
@@ -962,3 +1007,116 @@ def test_random_constructed_automaton_reachability_omega_no_error(doc: str):
     ))
 def test_random_constructed_automaton_reachability_aut_no_error(doc: str):
     check_random_constructed_automaton_reachability(doc)
+
+
+def check_wrap_in_or(input_doc: str, output_doc: str):
+
+    input_container: IrContainer = IrContainer()
+    output_container: IrContainer = IrContainer()
+    parse_document(parse_raw_sexpr(input_doc), input_container)
+    parse_document(parse_raw_sexpr(output_doc), output_container)
+    sink_normalization(input_container)
+    wrap_root_sink_in_or(input_container)
+    input_container.canonical_id_renaming()
+    output_container.canonical_id_renaming()
+
+    visualize = False
+    output_directory: Path = Path('./output')
+    if visualize:
+        input_container.show_graph(output_directory / 'output_wrap_in_or.png')
+        output_container.show_graph(output_directory / 'expected_output_wrap_in_or.png')
+
+    assert input_container == output_container
+
+
+def test_wrap_root_node_in_or_without_sink_normalization():
+
+    input_doc: str = """(document
+
+        (declare-rec
+            (declare omega_true (omega-true))
+            (declare omega_false (omega-false))
+            (declare aut_true (aut-true))
+            (declare aut_false (aut-false))
+        )
+
+        (parse-sexpr omega_true)
+        (parse-sexpr omega_false)
+        (parse-sexpr aut_true)
+        (parse-sexpr aut_false)
+
+        (assert-property (clk-prop-omega omega_true))
+        (assert-property (clk-prop-omega omega_false))
+        (cover-sequence (clk-seq-aut aut_true))
+        (cover-sequence (clk-seq-aut aut_false))
+
+    )"""
+
+    output_doc: str = """(document
+
+        (declare-rec
+            (declare omega_true (omega-true))
+            (declare omega_false (omega-false))
+            (declare aut_true (aut-true))
+            (declare aut_false (aut-false))
+        )
+
+        (parse-sexpr (omega-or omega_true))
+        (parse-sexpr (omega-or omega_false))
+        (parse-sexpr (aut-or aut_true))
+        (parse-sexpr (aut-or aut_false))
+
+        (assert-property (clk-prop-omega (omega-or omega_true)))
+        (assert-property (clk-prop-omega (omega-or omega_false)))
+        (cover-sequence (clk-seq-aut (aut-or aut_true)))
+        (cover-sequence (clk-seq-aut (aut-or aut_false)))
+
+    )"""
+
+    check_wrap_in_or(input_doc, output_doc)
+
+
+def test_wrap_root_node_in_or_with_sink_normalization():
+
+    input_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+
+        (declare-rec (declare aut_or_4
+            (aut-consume a
+                (aut-or aut_or_4 (aut-consume b (aut-acc (aut-false)) (aut-consume a (aut-false) (aut-false))))
+                (aut-false)
+            )
+        ))
+
+        (declare-rec (declare aut_and_5
+            (aut-and
+                (aut-consume a (aut-acc (aut-false)) (aut-false))
+                (aut-consume a (aut-consume b (aut-acc (aut-false)) (aut-false)) (aut-false))
+            )
+        ))
+
+        (cover-sequence (clk-seq-aut aut_or_4))
+        (cover-sequence (clk-seq-aut aut_and_5))
+
+    )"""
+
+    output_doc: str = """(document
+        (declare-input a)
+        (declare-input b)
+
+        (declare-rec (declare aut_or_4
+            (aut-consume a
+                (aut-or aut_or_4 (aut-consume b (aut-acc (aut-false)) (aut-false)))
+                (aut-false)
+            )
+        ))
+
+        (declare aut_and_5 (aut-false))
+
+        (cover-sequence (clk-seq-aut aut_or_4))
+        (cover-sequence (clk-seq-aut (aut-or aut_and_5)))
+
+    )"""
+
+    check_wrap_in_or(input_doc, output_doc)

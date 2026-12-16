@@ -13,7 +13,12 @@ from .base import (
     RawSExprList,
 )
 from .primitives.automata_primitives import *
-from .primitives.clocked_primitives import ClkPropProp, ClkSeqSeq
+from .primitives.clocked_primitives import (
+    ClkPropOmega,
+    ClkPropProp,
+    ClkSeqAut,
+    ClkSeqSeq,
+)
 from .primitives.simple_primitives import *
 from .rewriting import (
     RewriteDict,
@@ -346,7 +351,6 @@ def remove_single_subcall(node_id: NodeId, container: IrContainer):
     elif isinstance(node, (AutCallEx, AutCallFirst)):
 
         rules: RewriteDict = {
-            AutOr: (['aut-or', '<aut_list>'], ['aut-or', '<aut_list>']),
             AutFalse: (['aut-false'], ['aut-false']),
             AutTrue: (['aut-true'], ['aut-true']),
             AutConsume: (['aut-consume', '<bool>', '<aut1>', '<aut2>'], ['aut-consume', '<bool>', '<aut1>', '<aut2>']),
@@ -355,7 +359,9 @@ def remove_single_subcall(node_id: NodeId, container: IrContainer):
 
         if isinstance(node, AutCallEx):
             rules[AutAcc] = get_aut_acc_rule_aut_call_ex
+            rules[AutOr] = (['aut-or', '<aut_list>'], ['aut-or', '<aut_list>'])
         elif isinstance(node, AutCallFirst):
+            # there is no rule for aut-or because the automaton needs to be determinized first
             rules[AutAcc] = (['aut-acc', '<aut>'], '<successor>')
 
     else:
@@ -603,13 +609,20 @@ def compute_output_bits_omega(container: IrContainer):
 
         current_id: NodeId = nodes_to_process.popleft()
         current_repr: NodeId = container.merged_nodes.find(current_id)
+        current_node: PropertyIrNode = container[current_repr]
 
-        if current_repr in evaluation_results or not isinstance(container[current_repr], OmegaAutomaton):
+        if isinstance(current_node, ClkPropOmega):
+            child_repr: NodeId = container.merged_nodes.find(current_node.child)
+            if child_repr not in explored_nodes:
+                nodes_to_process.appendleft(child_repr)
+                explored_nodes.add(child_repr)
+            continue
+        elif current_repr in evaluation_results or not isinstance(current_node, OmegaAutomaton):
             continue
 
         explored_nodes.add(current_repr)
 
-        for child_id in container[current_id].get_child_ids():
+        for child_id in current_node.get_child_ids():
             child_repr: NodeId = container.merged_nodes.find(child_id)
             if child_repr not in explored_nodes and isinstance(container[child_repr], OmegaAutomaton):
                 nodes_to_process.appendleft(child_repr)
@@ -642,7 +655,7 @@ def compute_output_bits_omega(container: IrContainer):
                     evaluation_results[current_repr] = EvaluationResult.HOLDS_STRONGLY
 
         if current_repr not in evaluation_results:
-            raise RuntimeError('Failed to compute output bits for node %s', container[current_id])
+            raise RuntimeError('Failed to compute output bits for node %s', current_node)
 
     container.evaluation_results = evaluation_results
     return evaluation_results
@@ -675,8 +688,15 @@ def find_false_sinks_aut(container: IrContainer):
 
         current_id: NodeId = nodes_to_process.popleft()
         current_repr: NodeId = container.merged_nodes.find(current_id)
+        current_node: PropertyIrNode = container[current_repr]
 
-        if current_repr in finished_nodes or not isinstance(container[current_repr], FiniteAutomaton):
+        if isinstance(current_node, ClkSeqAut):
+            child_repr: NodeId = container.merged_nodes.find(current_node.child)
+            if child_repr not in queued_nodes:
+                nodes_to_process.appendleft(child_repr)
+                queued_nodes.add(child_repr)
+            continue
+        elif current_repr in finished_nodes or not isinstance(container[current_repr], FiniteAutomaton):
             continue
 
         queued_nodes.add(current_repr)
@@ -722,7 +742,13 @@ def sink_normalization(container: IrContainer):
         current_repr: NodeId = container.merged_nodes.find(current_id)
         current_node: PropertyIrNode = container[current_repr]
 
-        if current_repr in finished_nodes or not isinstance(current_node, (FiniteAutomaton, OmegaAutomaton)):
+        if isinstance(current_node, (ClkSeqAut, ClkPropOmega)):
+            child_repr: NodeId = container.merged_nodes.find(current_node.child)
+            if child_repr not in queued_nodes:
+                nodes_to_process.appendleft(child_repr)
+                queued_nodes.add(child_repr)
+            continue
+        elif current_repr in finished_nodes or not isinstance(current_node, (FiniteAutomaton, OmegaAutomaton)):
             continue
 
         queued_nodes.add(current_repr)
@@ -732,10 +758,13 @@ def sink_normalization(container: IrContainer):
             if omega_eval_results[current_repr] == EvaluationResult.FAILS and not isinstance(current_node, OmegaFalse):
                 new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaFalse, {})
                 container.replace_node_id_by_node(current_repr, new_node)
+                # this also updates container.evaluation_results
+                omega_eval_results[new_node.node_id] = EvaluationResult.FAILS
                 continue
             elif omega_eval_results[current_repr] == EvaluationResult.HOLDS_STRONGLY and not isinstance(current_node, OmegaTrue):
                 new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaTrue, {})
                 container.replace_node_id_by_node(current_repr, new_node)
+                omega_eval_results[new_node.node_id] = EvaluationResult.HOLDS_STRONGLY
                 continue
         elif isinstance(current_node, FiniteAutomaton):
             if current_repr in impossible_match_ids and not isinstance(current_node, AutFalse):
@@ -759,6 +788,41 @@ def sink_normalization(container: IrContainer):
 CONSUME_TYPES = (OmegaWeakConsume, OmegaWeakConsumeAcc, OmegaStrongConsume, OmegaStrongConsumeAcc, AutConsume)
 READ_TYPES = (OmegaWeakRead, OmegaStrongRead, AutRead)
 READ_CONSUME_TYPES = CONSUME_TYPES + READ_TYPES
+
+
+def wrap_root_sink_in_or(container: IrContainer):
+    """If an automaton root node in a directive is omega/aut-true/false
+    (child of the obligatory type conversion node), it gets wrapped
+    inside an omega/aut-or primtive whose successor is only the original root
+    node. This enables the application of topological_order_one_step and
+    compute_reachability_data."""
+
+    for directive in container.directives:
+        root_id: NodeId = directive.node_id
+        root_node: PropertyIrNode = container[root_id]
+        # cases where the root node is tyoe conversion node around true/false-sink (Directive is not RootTestDirective)
+        if isinstance(root_node, ClkPropOmega):
+            root_omega_id: NodeId = root_node.child
+            root_omega_node: PropertyIrNode = container[root_omega_id]
+            if isinstance(root_omega_node, (OmegaTrue, OmegaFalse)):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaOr, {'children': [root_omega_id]})
+                root_node.child = new_node.node_id
+        elif isinstance(root_node, ClkSeqAut):
+            root_aut_id: NodeId = root_node.child
+            root_aut_node: PropertyIrNode = container[root_aut_id]
+            if isinstance(root_aut_node, (AutTrue, AutFalse)):
+                new_node: PropertyIrNode = container.add_node_by_kwargs(AutOr, {'children': [root_aut_id]})
+                root_node.child = new_node.node_id
+        # cases where the root node itself is a true/false-sink (Directive is RootTestDirective)
+        elif isinstance(root_node, (OmegaTrue, OmegaFalse)):
+            new_node: PropertyIrNode = container.add_node_by_kwargs(OmegaOr, {'children': [root_id]})
+            directive.node_id = new_node.node_id
+        elif isinstance(root_node, (AutTrue, AutFalse)):
+            new_node: PropertyIrNode = container.add_node_by_kwargs(AutOr, {'children': [root_id]})
+            directive.node_id = new_node.node_id
+        # non-automaton case
+        elif not isinstance(root_node, (OmegaAutomaton, FiniteAutomaton)):
+            logger.warning('Cannot wrap root node in or-primitive because it has non-automaton type')
 
 
 def topological_order_one_step(

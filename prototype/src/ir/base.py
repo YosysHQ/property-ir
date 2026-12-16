@@ -869,7 +869,9 @@ class IrContainer:
         """Replace the existing node with the given node_id by some new node
         that is already part of the container (with some other node id).
         This is done by adding a PlaceholderNode with node_id and instantiating
-        it with the new node. They must have the same type_class."""
+        it with the new node. They must have the same type_class.
+        Note that this changes the node id that is the representant of the node,
+        because the original node id now refers to a PlaceholderNode."""
 
         node_repr: NodeId = self.merged_nodes.find(node_id)
         old_node: PropertyIrNode = self[node_id]

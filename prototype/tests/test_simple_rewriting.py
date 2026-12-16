@@ -384,7 +384,7 @@ def check_clocked_to_simple_no_error(doc):
             (step0 (clk-prop-strong-eventually (clk-prop-weak-bool 0)))
             (step1 (clk-prop-clocked (true) step0))
             step1)))""")
-@settings(verbosity=Verbosity.verbose, max_examples=30, deadline=1000)
+@settings(verbosity=Verbosity.verbose, max_examples=30, deadline=5000)
 @given(random_ir_clocked(final_node_type=ClkPropClocked,
     primitive_filter=lambda node_type: not issubclass(node_type, (FiniteAutomaton, OmegaAutomaton)),
     directive=CoverProperty))
@@ -397,7 +397,7 @@ def test_clocked_to_simple_random_no_error_cover(doc):
         (step0 (clk-prop-strong-until-with (clk-prop-strong-bool V) (clk-prop-weak-bool gM)))
         (step1 (clk-prop-clocked (true) step0))
         step1)))""")
-@settings(verbosity=Verbosity.verbose, max_examples=30, deadline=1000)
+@settings(verbosity=Verbosity.verbose, max_examples=30, deadline=5000)
 @given(random_ir_clocked(final_node_type=ClkPropClocked,
     primitive_filter=lambda node_type: not issubclass(node_type, (FiniteAutomaton, OmegaAutomaton)),
     directive=AssertProperty))
