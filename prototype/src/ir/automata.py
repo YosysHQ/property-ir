@@ -2,15 +2,19 @@ from collections import deque
 from logging import getLogger
 from typing import Literal
 
-from ir.primitives.bool_primitives import And, Not, Or
+from ir.primitives.bool_primitives import And, Constant, Not, Or, RegGclk
 
 from .base import (
+    CoverSequence,
+    Directive,
     EvaluationResult,
     IrContainer,
     PlaceholderNode,
+    PropertyDirective,
     PropertyIrNode,
     RawSExpr,
     RawSExprList,
+    TriggerSequence,
 )
 from .primitives.automata_primitives import *
 from .primitives.clocked_primitives import (
@@ -1199,3 +1203,114 @@ def simplify_reachability_data(
                 simple_from_dict[to_node, polarity] = bool_condition
 
     return simplified_reachability_data
+
+
+def construct_safety_checker_circuit(directive: Directive, container: IrContainer) -> NodeId:
+    """Given a directive and the container holding it, construct its safety
+    checker circuit. The directive must contain an automaton in the normal form
+    required by compute_reachability_data. Returns the node id of the checker
+    circuit output. For assertion-like directives, the output goes high if the
+    property fails. For cover-sequence and trigger-sequence, it goes high on
+    matches."""
+
+    # TODO what should be the output for cover-property?
+
+    dir_root_id: NodeId = directive.node_id
+    seq_mode: bool = False
+
+    disable_iff: NodeId | None = None
+    reset_iff: NodeId | None = None
+
+    if isinstance(directive, PropertyDirective):
+
+        assert isinstance(dir_root_id, (ClkPropOmega, ClkSeqAut))
+        root_id: NodeId = dir_root_id.child
+        disable_iff = directive.disable_iff
+        reset_iff = directive.reset_iff
+        assert(disable_iff is None or reset_iff is None)
+
+        if isinstance(directive, (CoverSequence, TriggerSequence)):
+            seq_mode = True
+
+    else: # RootTestDirective
+
+        assert isinstance(dir_root_id, (FiniteAutomaton, OmegaAutomaton))
+        root_id = dir_root_id
+
+        if isinstance(root_id, FiniteAutomaton):
+            seq_mode = True
+
+    ext_reach_data: ExtendedReachabilityData = compute_reachability_data(root_id, container)
+    reach_data: SimpleReachabilityData = simplify_reachability_data(container, ext_reach_data)
+
+    # create registers for each start node + 1 acc/true-sink
+    # with or-primitive at input
+
+    constant_true: PropertyIrNode = container.add_node_by_kwargs(Constant, {'value': True})
+    constant_false: PropertyIrNode = container.add_node_by_kwargs(Constant, {'value': False})
+
+    start_node_regs: dict[ReachabilityStart, PropertyIrNode] = {}
+    start_node_ors: dict[ReachabilityStart, PropertyIrNode] = {}
+
+    initial_reg: PropertyIrNode | None = None
+    for start_node in reach_data:
+
+        if start_node[1] == 'initial':
+            # the initial node has constant false input because it is not reachable by any node
+            initial_value: NodeId = constant_true.node_id
+            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
+                {'child1': initial_value, 'child2': constant_false.node_id})
+            initial_reg = start_node_regs[start_node]
+
+        else:
+            initial_value: NodeId =  constant_false.node_id
+            start_node_ors[start_node] = container.add_node_by_kwargs(Or, {'children': []})
+            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
+                {'child1': initial_value, 'child2': start_node_ors[start_node].node_id})
+
+    assert initial_reg is not None
+
+    # additional register for true-sink or acc
+    true_acc_or: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': []})
+    true_acc_reg: PropertyIrNode = container.add_node_by_kwargs(RegGclk,
+        {'child1': constant_false.node_id, 'child2': true_acc_or.node_id})
+    if not seq_mode:
+        # true-sink gets self-loop
+        true_acc_or.children.append(true_acc_reg.node_id)
+
+    # for each connection add condition to or-primitive input of target node
+    for start_node, reach_dict in reach_data.items():
+        start_reg_node_id: NodeId = start_node_regs[start_node].node_id
+        for target_node, bool_condition in reach_dict.items():
+
+            if target_node == 'false':
+                continue
+            elif target_node == 'true' or target_node == 'acc':
+                target_or_node: PropertyIrNode = true_acc_or
+            else:
+                target_or_node: PropertyIrNode = start_node_ors[target_node]
+
+            assert isinstance(target_or_node, Or)
+            if bool_condition == 'no_condition':
+                target_or_node.children.append(start_reg_node_id)
+
+            else: # NodeId
+                and_node: PropertyIrNode = container.add_node_by_kwargs(And, {'children': [start_reg_node_id, bool_condition]})
+                target_or_node.children.append(and_node.node_id)
+
+    # output logic
+    output_id: NodeId
+    if seq_mode:
+        # output is only the input to the acc-register
+        output_id = true_acc_or.node_id
+    else:
+        # output is negated disjunction over all inputs to non-initial registers + initial register output (= 1 in initial cycle)
+        disjunction_set: set[NodeId] = {node.node_id for node in start_node_ors.values()}
+        disjunction_set.add(initial_reg.node_id)
+        output_or: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': list(disjunction_set)})
+        output_not_or: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': output_or})
+        output_id = output_not_or.node_id
+
+    # TODO disable-iff / reset-iff logic
+
+    return output_id
