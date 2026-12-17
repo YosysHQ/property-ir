@@ -1216,6 +1216,8 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
     # TODO what should be the output for cover-property?
 
     dir_root_id: NodeId = directive.node_id
+    dir_root_node: PropertyIrNode = container[dir_root_id]
+
     seq_mode: bool = False
 
     disable_iff: NodeId | None = None
@@ -1223,8 +1225,8 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
 
     if isinstance(directive, PropertyDirective):
 
-        assert isinstance(dir_root_id, (ClkPropOmega, ClkSeqAut))
-        root_id: NodeId = dir_root_id.child
+        assert isinstance(dir_root_node, (ClkPropOmega, ClkSeqAut))
+        root_id: NodeId = dir_root_node.child
         disable_iff = directive.disable_iff
         reset_iff = directive.reset_iff
         assert(disable_iff is None or reset_iff is None)
@@ -1234,10 +1236,13 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
 
     else: # RootTestDirective
 
-        assert isinstance(dir_root_id, (FiniteAutomaton, OmegaAutomaton))
-        root_id = dir_root_id
+        assert isinstance(dir_root_node, (FiniteAutomaton, OmegaAutomaton, ClkPropOmega, ClkSeqAut))
+        if isinstance(dir_root_node, (ClkPropOmega, ClkSeqAut)):
+            root_id: NodeId = dir_root_node.child
+        else:
+            root_id = dir_root_id
 
-        if isinstance(root_id, FiniteAutomaton):
+        if isinstance(container[root_id], FiniteAutomaton):
             seq_mode = True
 
     ext_reach_data: ExtendedReachabilityData = compute_reachability_data(root_id, container)
@@ -1299,17 +1304,21 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
                 target_or_node.children.append(and_node.node_id)
 
     # output logic
-    output_id: NodeId
     if seq_mode:
         # output is only the input to the acc-register
-        output_id = true_acc_or.node_id
+        output_id: NodeId = true_acc_or.node_id
     else:
         # output is negated disjunction over all inputs to non-initial registers + initial register output (= 1 in initial cycle)
         disjunction_set: set[NodeId] = {node.node_id for node in start_node_ors.values()}
-        disjunction_set.add(initial_reg.node_id)
+        #disjunction_set.add(initial_reg.node_id)
+        disjunction_set.add(true_acc_or.node_id)
         output_or: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': list(disjunction_set)})
-        output_not_or: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': output_or})
-        output_id = output_not_or.node_id
+        output_not_or: PropertyIrNode = container.add_node_by_kwargs(Not, {'child': output_or.node_id})
+        output_id: NodeId = output_not_or.node_id
+
+    container.node_names[container.uniquify('directive_output')] = output_id
+    container.node_names[container.uniquify('true_acc_or')] = true_acc_or.node_id
+    container.node_names[container.uniquify('initial_state')] = initial_reg.node_id
 
     # TODO disable-iff / reset-iff logic
 
