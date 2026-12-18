@@ -2,8 +2,6 @@ from collections import deque
 from logging import getLogger
 from typing import Literal
 
-from ir.primitives.bool_primitives import And, Constant, Not, Or, RegGclk
-
 from .base import (
     CoverSequence,
     Directive,
@@ -17,6 +15,7 @@ from .base import (
     TriggerSequence,
 )
 from .primitives.automata_primitives import *
+from .primitives.bool_primitives import And, Constant, Ite, Not, Or, RegGclk
 from .primitives.clocked_primitives import (
     ClkPropOmega,
     ClkPropProp,
@@ -1257,23 +1256,40 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
     start_node_regs: dict[ReachabilityStart, PropertyIrNode] = {}
     start_node_ors: dict[ReachabilityStart, PropertyIrNode] = {}
 
-    initial_reg: PropertyIrNode | None = None
+    # disable-iff / reset-iff logic
+    reset_condition: NodeId | None = None
+    if reset_iff is not None:
+        reset_condition = reset_iff
+    elif disable_iff is not None:
+        reset_or_node: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': [disable_iff]})
+        reset_reg_node: PropertyIrNode = container.add_node_by_kwargs(RegGclk, {'child': reset_or_node.node_id})
+        reset_or_node.children.append(reset_reg_node.node_id)
+        reset_condition = reset_or_node.node_id
+
+    initial_node: ReachabilityStart | None = None
     for start_node in reach_data:
 
         if start_node[1] == 'initial':
-            # the initial node has constant false input because it is not reachable by any node
             initial_value: NodeId = constant_true.node_id
-            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
-                {'child1': initial_value, 'child2': constant_false.node_id})
-            initial_reg = start_node_regs[start_node]
-
+            # the initial node has constant false input because it is not reachable by any node
+            next_state_input_id: NodeId = constant_false.node_id
+            initial_node = start_node
         else:
             initial_value: NodeId =  constant_false.node_id
             start_node_ors[start_node] = container.add_node_by_kwargs(Or, {'children': []})
-            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
-                {'child1': initial_value, 'child2': start_node_ors[start_node].node_id})
+            next_state_input_id: NodeId = start_node_ors[start_node].node_id
 
-    assert initial_reg is not None
+        if reset_condition is not None:
+            ite_node: PropertyIrNode = container.add_node_by_kwargs(Ite,
+                {'child1': reset_condition, 'child2': initial_value, 'child3': next_state_input_id})
+            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
+                {'child1': initial_value, 'child2': ite_node.node_id})
+        else:
+            start_node_regs[start_node] = container.add_node_by_kwargs(RegGclk,
+                {'child1': initial_value, 'child2': next_state_input_id})
+
+    assert initial_node is not None
+    initial_reg: PropertyIrNode = start_node_regs[initial_node]
 
     # additional register for true-sink or acc
     true_acc_or: PropertyIrNode = container.add_node_by_kwargs(Or, {'children': []})
@@ -1319,7 +1335,5 @@ def construct_safety_checker_circuit(directive: Directive, container: IrContaine
     container.node_names[container.uniquify('directive_output')] = output_id
     container.node_names[container.uniquify('true_acc_or')] = true_acc_or.node_id
     container.node_names[container.uniquify('initial_state')] = initial_reg.node_id
-
-    # TODO disable-iff / reset-iff logic
 
     return output_id
